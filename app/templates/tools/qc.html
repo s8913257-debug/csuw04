@@ -1,0 +1,423 @@
+{% extends "base.html" %}
+{% block title %}{{ tool_name }} — {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header no-print">
+  <div>
+    <h1 class="page-title">{{ tool_name }}</h1>
+    <p class="page-subtitle">{{ tool_category }} ｜ {{ tool_desc }}</p>
+  </div>
+</div>
+
+{% if error %}
+<div class="alert alert-error">{{ error }}</div>
+{% endif %}
+
+<div class="card no-print">
+  <h2 class="card-title">使用說明與欄位範例</h2>
+  <ul style="margin: 0 0 12px; padding-left: 20px; font-size: 14px;">
+    <li>支援檔案格式：<code>.csv</code>（自動相容 UTF-8 / Big5）、<code>.xlsx</code>、<code>.xls</code>。</li>
+    <li>必要欄位：<code>Date</code>、<code>QC Sample</code>、<code>Element</code>、<code>Recovery (%)</code>；系統會自動依 <code>QC Sample</code> 與 <code>Element</code> 分組。</li>
+    <li>管制界線：預設自動計算各組平均值（<strong>CL</strong>）與樣本標準差（<strong>SD</strong>），畫出 <code>±2SD</code>（警告）與 <code>±3SD</code>（失控）；亦可切換為手動自訂 CL 與 SD。</li>
+    <li>異常判定：自動檢查 <strong>超過 ±3SD（失控）</strong>、<strong>超過 ±2SD（警告）</strong> 與 <strong>連續 7 點落在中心線同一側（趨勢異常）</strong>。</li>
+  </ul>
+
+  <div class="table-wrap" style="margin-bottom: 16px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>QC Sample</th>
+          <th>Element</th>
+          <th>Recovery (%)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>2026-08-01</td>
+          <td>LCS</td>
+          <td>Pb</td>
+          <td>99.7</td>
+        </tr>
+        <tr>
+          <td>2026-08-02</td>
+          <td>LCS</td>
+          <td>Pb</td>
+          <td>100</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <form method="post" action="/tools/qc" enctype="multipart/form-data">
+    <div class="form-row">
+      <div class="form-group">
+        <label for="file">上傳品管數據檔（必填，.csv / .xlsx / .xls）</label>
+        <input type="file" id="file" name="file" accept=".csv,.xlsx,.xls" required />
+      </div>
+      <div class="form-group">
+        <label for="limit_mode">管制界線模式</label>
+        <select id="limit_mode" name="limit_mode" onchange="toggleCustomLimits()">
+          <option value="auto" {% if limit_mode == "auto" %}selected{% endif %}>由上傳資料自動計算 (Mean ± 2SD / 3SD)</option>
+          <option value="custom" {% if limit_mode == "custom" %}selected{% endif %}>手動自訂固定界線 (輸入 CL 與 SD)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row" id="customLimitRow" style="{% if limit_mode != 'custom' %}display: none;{% endif %}">
+      <div class="form-group">
+        <label for="custom_cl">自訂中心線 CL (%)</label>
+        <input type="number" step="0.01" id="custom_cl" name="custom_cl" value="{{ custom_cl }}" />
+      </div>
+      <div class="form-group">
+        <label for="custom_sd">自訂標準差 SD (%)</label>
+        <input type="number" step="0.01" min="0.01" id="custom_sd" name="custom_sd" value="{{ custom_sd }}" />
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="note">備註（選填）</label>
+        <input type="text" id="note" name="note" placeholder="例如：2026 年 8 月 Pb 品管檢核..." />
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 6px;">
+      <label style="display: flex; align-items: center; gap: 8px; font-weight: 500; margin: 0; cursor: pointer;">
+        <input type="checkbox" name="save_to_history" value="true" checked style="width: auto;" />
+        同時儲存品管明細至實驗室歷史紀錄
+      </label>
+      <button type="submit" class="btn btn-primary">產生 QC 管制圖</button>
+    </div>
+  </form>
+</div>
+
+{% if result %}
+<div class="card">
+  <div class="page-header no-print" style="margin-bottom: 14px;">
+    <div>
+      <h2 class="card-title" style="margin-bottom: 4px;">品管分析結果：{{ result.filename }}</h2>
+      <p style="margin: 0; font-size: 14px; color: var(--muted);">
+        {{ result.summary }}
+        {% if result.history_id %}
+        ｜ 已存入 <a href="/history/{{ result.history_id }}">歷史紀錄 #{{ result.history_id }}</a>
+        {% endif %}
+      </p>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+      <form method="post" action="/tools/qc/download" style="display: inline;">
+        <input type="hidden" name="payload_json" value="{{ result.payload_json }}" />
+        <input type="hidden" name="fmt" value="xlsx" />
+        <button type="submit" class="btn btn-primary btn-sm">下載 Excel (.xlsx)</button>
+      </form>
+      <form method="post" action="/tools/qc/download" style="display: inline;">
+        <input type="hidden" name="payload_json" value="{{ result.payload_json }}" />
+        <input type="hidden" name="fmt" value="csv" />
+        <button type="submit" class="btn btn-secondary btn-sm">下載明細 CSV</button>
+      </form>
+      <button type="button" onclick="downloadChartPng()" class="btn btn-secondary btn-sm">下載圖表 PNG</button>
+      <button type="button" onclick="window.print()" class="btn btn-secondary btn-sm">列印 / 另存 PDF</button>
+    </div>
+  </div>
+
+  {% if result.total_out > 0 or result.total_warn > 0 or result.total_trend > 0 %}
+  <div class="alert alert-error">
+    注意：偵測到品管異常（失控 <strong>{{ result.total_out }}</strong> 筆、警告 <strong>{{ result.total_warn }}</strong> 筆、趨勢異常 <strong>{{ result.total_trend }}</strong> 筆），請實驗室人員覆核下方管制圖與標示列。
+  </div>
+  {% else %}
+  <div class="alert alert-success">
+    全部品管數據均落在正常管制範圍內，無超界或連續 7 點同側趨勢異常。
+  </div>
+  {% endif %}
+
+  {% if result.groups | length > 1 %}
+  <div class="no-print" style="margin: 12px 0 16px; display: flex; align-items: center; gap: 10px;">
+    <label for="groupSelector" style="margin: 0; font-weight: 600;">切換分組管制圖：</label>
+    <select id="groupSelector" onchange="switchGroup(this.value)" style="width: auto;">
+      {% for g in result.groups %}
+      <option value="{{ loop.index0 }}">{{ g.label }}（{{ g.n_valid }} 筆有效）</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
+
+  <div id="statsSummaryBox" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px;"></div>
+
+  <div id="chartErrorBox" class="alert alert-error" style="display: none;"></div>
+
+  <div id="chartContainer" style="position: relative; border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: #fff; margin-bottom: 22px;">
+    <canvas id="qcCanvas" width="960" height="420" style="width: 100%; height: auto; display: block;"></canvas>
+    <div id="qcTooltip" style="display: none; position: absolute; pointer-events: none; background: rgba(15, 23, 42, 0.92); color: #fff; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.5; white-space: nowrap; z-index: 10;"></div>
+  </div>
+
+  <h3 id="detailTitle" style="margin: 10px 0 10px; font-size: 16px;">品管數據明細表</h3>
+  <div class="table-wrap">
+    <table id="detailTable">
+      <thead>
+        <tr>
+          {% for col in result.detail_columns %}
+          <th>{{ col }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody id="detailBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const QC_GROUPS = {{ result.groups_json | safe }};
+let currentGroupIdx = 0;
+let plottedPoints = [];
+
+function toggleCustomLimits() {
+  const mode = document.getElementById("limit_mode").value;
+  document.getElementById("customLimitRow").style.display = (mode === "custom") ? "" : "none";
+}
+
+function switchGroup(idx) {
+  currentGroupIdx = parseInt(idx, 10) || 0;
+  renderCurrentGroup();
+}
+
+function renderCurrentGroup() {
+  const g = QC_GROUPS[currentGroupIdx];
+  if (!g) return;
+
+  const statsBox = document.getElementById("statsSummaryBox");
+  const errBox = document.getElementById("chartErrorBox");
+  const chartBox = document.getElementById("chartContainer");
+  const detailTitle = document.getElementById("detailTitle");
+  detailTitle.textContent = `品管數據明細表：${g.label}`;
+
+  if (!g.can_chart) {
+    statsBox.innerHTML = "";
+    errBox.textContent = g.chart_error;
+    errBox.style.display = "block";
+    chartBox.style.display = "none";
+  } else {
+    errBox.style.display = "none";
+    chartBox.style.display = "block";
+    statsBox.innerHTML = `
+      <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+        <div style="font-size:12px; color:var(--muted);">分組 / 界線來源</div>
+        <div style="font-weight:700; font-size:15px;">${g.label}</div>
+        <div style="font-size:12px; color:var(--muted);">${g.limit_source}</div>
+      </div>
+      <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+        <div style="font-size:12px; color:var(--muted);">中心線 CL / 標準差 SD</div>
+        <div style="font-weight:700; font-size:15px;">${g.cl.toFixed(2)}% ± ${g.sd.toFixed(2)}%</div>
+        <div style="font-size:12px; color:var(--muted);">有效 ${g.n_valid} / 共 ${g.n_total} 筆</div>
+      </div>
+      <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px 12px;">
+        <div style="font-size:12px; color:#92400e;">警告界線 (±2SD)</div>
+        <div style="font-weight:700; font-size:15px; color:#b45309;">${g.lwl.toFixed(2)}% ～ ${g.uwl.toFixed(2)}%</div>
+        <div style="font-size:12px; color:#92400e;">警告：${g.warn_cnt} 筆</div>
+      </div>
+      <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 12px;">
+        <div style="font-size:12px; color:#991b1b;">管制界線 (±3SD)</div>
+        <div style="font-weight:700; font-size:15px; color:#b91c1c;">${g.lcl.toFixed(2)}% ～ ${g.ucl.toFixed(2)}%</div>
+        <div style="font-size:12px; color:#991b1b;">失控：${g.out_cnt} 筆 ｜ 趨勢：${g.trend_cnt} 筆</div>
+      </div>
+    `;
+    drawControlChart(g);
+  }
+
+  const tbody = document.getElementById("detailBody");
+  tbody.innerHTML = g.detail_rows.map(r => {
+    const isErr = r["嚴重等級"] !== "正常";
+    let badgeClass = "badge-green";
+    if (r["嚴重等級"] === "失控" || r["嚴重等級"] === "格式異常") badgeClass = "badge-red";
+    else if (r["嚴重等級"] === "警告" || r["嚴重等級"] === "趨勢異常") badgeClass = "badge-yellow";
+    return `
+      <tr style="${isErr ? "background:#fef2f2;" : ""}">
+        <td>${r["Date"]}</td>
+        <td>${r["QC Sample"]}</td>
+        <td>${r["Element"]}</td>
+        <td><strong>${r["Recovery (%)"]}</strong></td>
+        <td>${r["Z-score"]}</td>
+        <td>${r["品管判定"]}</td>
+        <td><span class="badge ${badgeClass}">${r["嚴重等級"]}</span></td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function drawControlChart(g) {
+  const canvas = document.getElementById("qcCanvas");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
+
+  const pad = { top: 48, right: 95, bottom: 58, left: 68 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  const vals = g.points.map(p => p.value);
+  const minVal = Math.min(g.lcl, ...vals);
+  const maxVal = Math.max(g.ucl, ...vals);
+  const span = (maxVal - minVal) || 10;
+  const yMin = minVal - span * 0.12;
+  const yMax = maxVal + span * 0.12;
+
+  const yToPx = v => pad.top + plotH * (1 - (v - yMin) / (yMax - yMin));
+  const xToPx = i => g.points.length === 1
+    ? pad.left + plotW / 2
+    : pad.left + (i / (g.points.length - 1)) * plotW;
+
+  // Title & Legend
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 16px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`QC 管制圖：${g.label} (${g.limit_source})`, pad.left, 26);
+
+  ctx.font = "12px sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#475569";
+  ctx.fillText("● 正常   ● 警告(±2SD)   ● 失控(±3SD)   ◎ 連續7點同側", W - 16, 26);
+
+  // Grid lines (Y)
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 5; i++) {
+    const v = yMin + (i / 5) * (yMax - yMin);
+    const y = yToPx(v);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(pad.left + plotW, y);
+    ctx.stroke();
+
+    ctx.fillStyle = "#64748b";
+    ctx.font = "11px sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(v.toFixed(1) + "%", pad.left - 8, y + 4);
+  }
+
+  // Control lines helper
+  function drawLimitLine(val, color, dash, label) {
+    const y = yToPx(val);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = dash.length ? 1.5 : 2;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(pad.left + plotW, y);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = color;
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(`${label} (${val.toFixed(2)})`, pad.left + plotW + 6, y + 4);
+  }
+
+  drawLimitLine(g.ucl, "#dc2626", [6, 4], "+3SD");
+  drawLimitLine(g.uwl, "#d97706", [4, 4], "+2SD");
+  drawLimitLine(g.cl, "#1d4ed8", [], "CL");
+  drawLimitLine(g.lwl, "#d97706", [4, 4], "-2SD");
+  drawLimitLine(g.lcl, "#dc2626", [6, 4], "-3SD");
+
+  // Data polyline
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  g.points.forEach((p, idx) => {
+    const x = xToPx(idx);
+    const y = yToPx(p.value);
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Points & X labels
+  plottedPoints = [];
+  const step = Math.max(1, Math.ceil(g.points.length / 10));
+  g.points.forEach((p, idx) => {
+    const x = xToPx(idx);
+    const y = yToPx(p.value);
+    plottedPoints.push({ x, y, p });
+
+    if (p.is_trend) {
+      ctx.strokeStyle = "#7c3aed";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    let fill = "#2563eb";
+    let r = 4;
+    if (p.severity === "out") { fill = "#dc2626"; r = 5.5; }
+    else if (p.severity === "warn") { fill = "#d97706"; r = 5; }
+    else if (p.severity === "trend") { fill = "#7c3aed"; r = 4.5; }
+
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (idx % step === 0 || idx === g.points.length - 1) {
+      ctx.fillStyle = "#475569";
+      ctx.font = "11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(p.date, x, pad.top + plotH + 20);
+    }
+  });
+}
+
+// Interactive tooltip
+const canvasEl = document.getElementById("qcCanvas");
+const tooltipEl = document.getElementById("qcTooltip");
+if (canvasEl) {
+  canvasEl.addEventListener("mousemove", (e) => {
+    const rect = canvasEl.getBoundingClientRect();
+    const scaleX = canvasEl.width / rect.width;
+    const scaleY = canvasEl.height / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+
+    let hit = null;
+    let bestDist = 18;
+    for (const pt of plottedPoints) {
+      const dist = Math.hypot(pt.x - mx, pt.y - my);
+      if (dist < bestDist) {
+        bestDist = dist;
+        hit = pt;
+      }
+    }
+
+    if (hit) {
+      tooltipEl.innerHTML = `
+        <strong>${hit.p.date}</strong><br/>
+        Recovery: ${hit.p.value}% (Z = ${hit.p.z})<br/>
+        判定：${hit.p.status}
+      `;
+      tooltipEl.style.left = `${(hit.x / scaleX) + 12}px`;
+      tooltipEl.style.top = `${Math.max(8, (hit.y / scaleY) - 24)}px`;
+      tooltipEl.style.display = "block";
+    } else {
+      tooltipEl.style.display = "none";
+    }
+  });
+  canvasEl.addEventListener("mouseleave", () => {
+    tooltipEl.style.display = "none";
+  });
+}
+
+function downloadChartPng() {
+  const g = QC_GROUPS[currentGroupIdx];
+  if (!g || !g.can_chart) return;
+  const link = document.createElement("a");
+  link.download = `QC管制圖_${g.label.replace(/\s+/g, "_")}.png`;
+  link.href = document.getElementById("qcCanvas").toDataURL("image/png");
+  link.click();
+}
+
+renderCurrentGroup();
+</script>
+{% endif %}
+{% endblock %}

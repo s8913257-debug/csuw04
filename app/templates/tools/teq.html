@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block title %}{{ tool_name }} — {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="page-header no-print">
+  <div>
+    <h1 class="page-title">{{ tool_name }}</h1>
+    <p class="page-subtitle">{{ tool_category }} ｜ {{ tool_desc }}</p>
+  </div>
+</div>
+
+{% if error %}
+<div class="alert alert-error">{{ error }}</div>
+{% endif %}
+
+<div class="card no-print">
+  <h2 class="card-title">使用說明與欄位範例</h2>
+  <ul style="margin: 0 0 12px; padding-left: 20px; font-size: 14px;">
+    <li>支援檔案格式：<code>.csv</code>（自動相容 UTF-8 / Big5）、<code>.xlsx</code>、<code>.xls</code>。</li>
+    <li>主檔必要欄位：<code>Sample</code>、<code>Congener</code>、<code>Conc (pg/g)</code>、<code>DL (pg/g)</code>；若有 <code>13C Recovery (%)</code> 會自動檢核回收率是否落在合格範圍內。</li>
+    <li>未檢出（<code>ND</code>）處理：一次同時計算 <strong>ND = 0（下限法）</strong>、<strong>ND = 1/2 DL（中限法）</strong>、<strong>ND = DL（上限法）</strong>，單位為 <code>pg TEQ/g</code>。</li>
+    <li>TEF 對照表：系統預設內建 <strong>WHO 2005 TEF</strong>（17 種同源物）；若有需要也可選填上傳自訂 TEF 檔（需含 <code>Congener</code>、<code>TEF</code> 兩欄）。</li>
+  </ul>
+
+  <div class="table-wrap" style="margin-bottom: 12px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Sample</th>
+          <th>Congener</th>
+          <th>Conc (pg/g)</th>
+          <th>DL (pg/g)</th>
+          <th>13C Recovery (%)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>S01</td>
+          <td>2,3,7,8-TeCDD</td>
+          <td>ND</td>
+          <td>0.16</td>
+          <td>88.5</td>
+        </tr>
+        <tr>
+          <td>S01</td>
+          <td>1,2,3,6,7,8-HxCDD</td>
+          <td>0.981</td>
+          <td>0.077</td>
+          <td>64.9</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <details style="margin-bottom: 16px; font-size: 14px;">
+    <summary style="cursor: pointer; font-weight: 600; color: var(--primary);">查看目前使用之 TEF 對照表（共 {{ default_tef | length }} 種同源物）</summary>
+    <div class="table-wrap" style="margin-top: 8px; max-height: 260px; overflow-y: auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Congener（同源物）</th>
+            <th>TEF</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in default_tef %}
+          <tr>
+            <td>{{ item.Congener }}</td>
+            <td>{{ item.TEF }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <form method="post" action="/tools/teq" enctype="multipart/form-data">
+    <div class="form-row">
+      <div class="form-group">
+        <label for="file">上傳戴奧辛檢測數據檔（必填，.csv / .xlsx / .xls）</label>
+        <input type="file" id="file" name="file" accept=".csv,.xlsx,.xls" required />
+      </div>
+      <div class="form-group">
+        <label for="tef_file">上傳自訂 TEF 對照表（選填，未上傳則使用內建 WHO 2005）</label>
+        <input type="file" id="tef_file" name="tef_file" accept=".csv,.xlsx,.xls" />
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="rec_min">13C 回收率合格下限 (%)</label>
+        <input type="number" step="0.1" id="rec_min" name="rec_min" value="{{ rec_min }}" required />
+      </div>
+      <div class="form-group">
+        <label for="rec_max">13C 回收率合格上限 (%)</label>
+        <input type="number" step="0.1" id="rec_max" name="rec_max" value="{{ rec_max }}" required />
+      </div>
+      <div class="form-group">
+        <label for="note">備註（選填）</label>
+        <input type="text" id="note" name="note" placeholder="例如：批號或教學範例說明..." />
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 6px;">
+      <label style="display: flex; align-items: center; gap: 8px; font-weight: 500; margin: 0; cursor: pointer;">
+        <input type="checkbox" name="save_to_history" value="true" checked style="width: auto;" />
+        同時儲存樣品總 TEQ 彙總至實驗室歷史紀錄
+      </label>
+      <button type="submit" class="btn btn-primary">開始計算 TEQ</button>
+    </div>
+  </form>
+</div>
+
+{% if result %}
+<div class="card">
+  <div class="page-header no-print" style="margin-bottom: 14px;">
+    <div>
+      <h2 class="card-title" style="margin-bottom: 4px;">計算結果：{{ result.filename }}</h2>
+      <p style="margin: 0; font-size: 14px; color: var(--muted);">
+        {{ result.summary }}
+        {% if result.history_id %}
+        ｜ 已存入 <a href="/history/{{ result.history_id }}">歷史紀錄 #{{ result.history_id }}</a>
+        {% endif %}
+      </p>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+      <form method="post" action="/tools/teq/download" style="display: inline;">
+        <input type="hidden" name="payload_json" value="{{ result.payload_json }}" />
+        <input type="hidden" name="fmt" value="xlsx" />
+        <button type="submit" class="btn btn-primary btn-sm">下載 Excel (.xlsx)</button>
+      </form>
+      <form method="post" action="/tools/teq/download" style="display: inline;">
+        <input type="hidden" name="payload_json" value="{{ result.payload_json }}" />
+        <input type="hidden" name="fmt" value="csv_summary" />
+        <button type="submit" class="btn btn-secondary btn-sm">下載彙總 CSV</button>
+      </form>
+      <form method="post" action="/tools/teq/download" style="display: inline;">
+        <input type="hidden" name="payload_json" value="{{ result.payload_json }}" />
+        <input type="hidden" name="fmt" value="csv_detail" />
+        <button type="submit" class="btn btn-secondary btn-sm">下載明細 CSV</button>
+      </form>
+      <button onclick="window.print()" class="btn btn-secondary btn-sm">列印 / 另存 PDF</button>
+    </div>
+  </div>
+
+  {% if result.abnormal_samples > 0 %}
+  <div class="alert alert-error">
+    注意：共有 <strong>{{ result.abnormal_samples }}</strong> 個樣品出現資料或 13C 回收率異常（回收率異常共 {{ result.total_rec_err }} 筆），請實驗室人員覆核下方標示列。
+  </div>
+  {% else %}
+  <div class="alert alert-success">
+    全部 <strong>{{ result.sample_count }}</strong> 個樣品（共 {{ result.detail_count }} 筆同源物）皆已正常完成計算，13C 回收率均在合格範圍內。
+  </div>
+  {% endif %}
+
+  <h3 style="margin: 16px 0 10px; font-size: 16px;">1. 各樣品總 TEQ 彙總表</h3>
+  <div class="table-wrap" style="margin-bottom: 24px;">
+    <table>
+      <thead>
+        <tr>
+          {% for col in result.summary_columns %}
+          <th>{{ col }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in result.summary_rows %}
+        <tr {% if row["品管狀態"] != "正常" %}style="background: #fef2f2;"{% endif %}>
+          {% for col in result.summary_columns %}
+          <td>
+            {% if col in ("Total TEQ (ND=0)", "Total TEQ (ND=1/2 DL)", "Total TEQ (ND=DL)") %}
+              <strong>{{ row[col] }}</strong>
+            {% elif col == "品管狀態" and row[col] != "正常" %}
+              <span class="badge badge-red">{{ row[col] }}</span>
+            {% elif col == "品管狀態" %}
+              <span class="badge badge-green">{{ row[col] }}</span>
+            {% else %}
+              {{ row[col] }}
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 16px 0 10px;">
+    <h3 style="margin: 0; font-size: 16px;">2. 各同源物明細與毒性貢獻佔比 (%)</h3>
+    <div class="no-print" style="display: flex; align-items: center; gap: 8px; font-size: 14px;">
+      <label for="sampleFilter" style="margin: 0; font-weight: 600;">篩選樣品：</label>
+      <select id="sampleFilter" onchange="filterDetailRows()" style="width: auto; padding: 4px 10px;">
+        <option value="__ALL__">全部樣品（共 {{ result.detail_count }} 筆）</option>
+        {% for s in result.sample_list %}
+        <option value="{{ s }}">{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table id="detailTable">
+      <thead>
+        <tr>
+          {% for col in result.detail_columns %}
+          <th>{{ col }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in result.detail_rows %}
+        <tr data-sample="{{ row['Sample'] }}" {% if row["狀態／備註"] != "正常" %}style="background: #fef2f2;"{% endif %}>
+          {% for col in result.detail_columns %}
+          <td>
+            {% if col == "狀態／備註" and row[col] != "正常" %}
+              <span class="badge badge-red">{{ row[col] }}</span>
+            {% elif col == "狀態／備註" %}
+              <span class="badge badge-green">{{ row[col] }}</span>
+            {% else %}
+              {{ row[col] }}
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function filterDetailRows() {
+  const selected = document.getElementById("sampleFilter").value;
+  const rows = document.querySelectorAll("#detailTable tbody tr");
+  rows.forEach((tr) => {
+    if (selected === "__ALL__" || tr.dataset.sample === selected) {
+      tr.style.display = "";
+    } else {
+      tr.style.display = "none";
+    }
+  });
+}
+</script>
+{% endif %}
+{% endblock %}

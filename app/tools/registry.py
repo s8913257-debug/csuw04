@@ -6,6 +6,8 @@ from app.config import CATEGORIES
 from app.tools import ToolEntry
 from app.tools.icpms_curve import TOOL_ENTRY as icpms_curve_tool
 from app.tools.merge import TOOL_ENTRY as merge_tool
+from app.tools.qc import TOOL_ENTRY as qc_tool
+from app.tools.teq import TOOL_ENTRY as teq_tool
 from app.tools.units import TOOL_ENTRY as units_tool
 
 
@@ -21,6 +23,8 @@ TOOL_REGISTRY: list[ToolEntry] = [
     units_tool,
     icpms_curve_tool,
     merge_tool,
+    teq_tool,
+    qc_tool,
 ]
 
 
