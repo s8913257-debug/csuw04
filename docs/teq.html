@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>戴奧辛 TEQ 計算機 — 實驗室線上工具箱</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="index.html" class="topbar-brand"><span>🧪</span><span>實驗室線上工具箱</span></a>
+    <nav class="topbar-nav">
+      <a href="index.html" class="nav-pill">🏠 首頁</a>
+      <a href="teq.html" class="nav-pill active">🧬 戴奧辛 TEQ 計算機</a>
+      <a href="qc.html" class="nav-pill">📊 QC 管制圖</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;" class="no-print">
+      <div>
+        <h1 style="margin:0; font-size:24px;">🧬 戴奧辛 TEQ 計算機</h1>
+        <p style="margin:4px 0 0; color:var(--muted); font-size:14px;">上課工具 ｜ 計算 ND=0、1/2 DL、DL 三種總毒性當量（TEQ）、貢獻佔比與 13C 回收率檢核</p>
+      </div>
+      <button type="button" class="btn btn-secondary" onclick="runSampleData()">⚡ 載入範例數據試算</button>
+    </div>
+
+    <div id="errorBox" class="alert alert-error" style="display:none;"></div>
+
+    <div class="card no-print">
+      <h2 class="card-title">使用說明與上傳檔案</h2>
+      <ul style="margin:0 0 14px; padding-left:20px; font-size:14px;">
+        <li>支援 <code>.csv</code> 檔案（自動相容 UTF-8 與 Big5 編碼）。</li>
+        <li>必要欄位：<code>Sample</code>、<code>Congener</code>、<code>Conc (pg/g)</code>、<code>DL (pg/g)</code>；若有 <code>13C Recovery (%)</code> 會自動檢核回收率。</li>
+        <li>預設內建 <strong>WHO 2005 TEF</strong>（17 種同源物），亦可視需要選填上傳自訂 TEF CSV（需含 <code>Congener</code>、<code>TEF</code> 兩欄）。</li>
+      </ul>
+
+      <details style="margin-bottom:14px; font-size:14px;">
+        <summary style="cursor:pointer; font-weight:600; color:var(--primary);">查看內建 WHO 2005 TEF 對照表（17 種同源物）</summary>
+        <div class="table-wrap" style="margin-top:8px; max-height:240px; overflow-y:auto;">
+          <table><thead><tr><th>Congener</th><th>TEF</th></tr></thead><tbody id="tefPreviewBody"></tbody></table>
+        </div>
+      </details>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="mainFile">上傳戴奧辛檢測數據檔（.csv）</label>
+          <input type="file" id="mainFile" accept=".csv" />
+        </div>
+        <div class="form-group">
+          <label for="tefFile">上傳自訂 TEF 對照表（選填，.csv）</label>
+          <input type="file" id="tefFile" accept=".csv" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group" style="max-width:220px;">
+          <label for="recMin">13C 回收率合格下限 (%)</label>
+          <input type="number" step="0.1" id="recMin" value="40" />
+        </div>
+        <div class="form-group" style="max-width:220px;">
+          <label for="recMax">13C 回收率合格上限 (%)</label>
+          <input type="number" step="0.1" id="recMax" value="130" />
+        </div>
+        <div class="form-group" style="display:flex; justify-content:flex-end;">
+          <button type="button" class="btn btn-primary" onclick="handleRun()">開始計算 TEQ</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="resultCard" class="card" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;" class="no-print">
+        <div>
+          <h2 class="card-title" id="resultTitle" style="margin-bottom:4px;">計算結果</h2>
+          <p id="resultSub" style="margin:0; font-size:14px; color:var(--muted);"></p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="exportSummaryCsv()">下載彙總 CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="exportDetailCsv()">下載明細 CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">列印 / 另存 PDF</button>
+        </div>
+      </div>
+
+      <div id="qcAlert"></div>
+
+      <h3 style="margin:14px 0 10px; font-size:16px;">1. 各樣品總 TEQ 彙總表</h3>
+      <div class="table-wrap" style="margin-bottom:22px;">
+        <table>
+          <thead><tr id="sumHead"></tr></thead>
+          <tbody id="sumBody"></tbody>
+        </table>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin:14px 0 10px;">
+        <h3 style="margin:0; font-size:16px;">2. 各同源物明細與毒性貢獻佔比 (%)</h3>
+        <div class="no-print" style="display:flex; align-items:center; gap:8px;">
+          <label for="sampleFilter" style="margin:0;">篩選樣品：</label>
+          <select id="sampleFilter" onchange="renderDetailFilter()" style="width:auto; padding:5px 10px;"></select>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr id="detHead"></tr></thead>
+          <tbody id="detBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="common.js"></script>
+  <script>
+    const WHO_2005_TEF = [
+      ["2,3,7,8-TeCDD", 1], ["1,2,3,7,8-PeCDD", 1], ["1,2,3,4,7,8-HxCDD", 0.1],
+      ["1,2,3,6,7,8-HxCDD", 0.1], ["1,2,3,7,8,9-HxCDD", 0.1], ["1,2,3,4,6,7,8-HpCDD", 0.01],
+      ["OCDD", 0.0003], ["2,3,7,8-TeCDF", 0.1], ["1,2,3,7,8-PeCDF", 0.03],
+      ["2,3,4,7,8-PeCDF", 0.3], ["1,2,3,4,7,8-HxCDF", 0.1], ["1,2,3,6,7,8-HxCDF", 0.1],
+      ["2,3,4,6,7,8-HxCDF", 0.1], ["1,2,3,7,8,9-HxCDF", 0.1], ["1,2,3,4,6,7,8-HpCDF", 0.01],
+      ["1,2,3,4,7,8,9-HpCDF", 0.01], ["OCDF", 0.0003]
+    ];
+
+    const SUMMARY_COLS = ["Sample", "有效項數 / 總項數", "ND 項數", "Total TEQ (ND=0)", "Total TEQ (ND=1/2 DL)", "Total TEQ (ND=DL)", "單位", "回收率異常數", "品管狀態"];
+    const DETAIL_COLS = ["Sample", "Congener", "Conc (pg/g)", "DL (pg/g)", "TEF", "TEQ (ND=0)", "佔比 % (ND=0)", "TEQ (ND=1/2 DL)", "佔比 % (ND=1/2 DL)", "TEQ (ND=DL)", "佔比 % (ND=DL)", "13C Recovery (%)", "狀態／備註"];
+
+    document.getElementById("tefPreviewBody").innerHTML = WHO_2005_TEF
+      .map(([c, v]) => `<tr><td>${escapeHtml(c)}</td><td>${v}</td></tr>`).join("");
+
+    let lastSummary = [];
+    let lastDetail = [];
+    let lastName = "teq_result";
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      box.textContent = msg;
+      box.style.display = "block";
+      document.getElementById("resultCard").style.display = "none";
+    }
+
+    function clearError() {
+      document.getElementById("errorBox").style.display = "none";
+    }
+
+    function parseNum(s) {
+      if (s === undefined || s === null || String(s).trim() === "") return null;
+      const n = Number(String(s).trim());
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function fmt4(n) { return n === null ? "" : n.toFixed(4); }
+    function fmtPct(n, total) {
+      if (n === null) return "";
+      return total === 0 ? "0.00%" : ((n / total) * 100).toFixed(2) + "%";
+    }
+
+    async function handleRun() {
+      clearError();
+      const fileEl = document.getElementById("mainFile");
+      if (!fileEl.files.length) return showError("請先選擇要上傳的戴奧辛檢測數據 CSV 檔。");
+
+      try {
+        const recMin = parseNum(document.getElementById("recMin").value);
+        const recMax = parseNum(document.getElementById("recMax").value);
+        if (recMin === null || recMax === null || recMin < 0 || recMin >= recMax) {
+          return showError("13C 回收率合格範圍設定有誤，請確認下限小於上限且皆為有效數字。");
+        }
+
+        const tefMap = new Map(WHO_2005_TEF);
+        let tefSource = "內建 WHO 2005 TEF";
+        const tefFileEl = document.getElementById("tefFile");
+        if (tefFileEl.files.length) {
+          const tefText = await readFileAsTextAuto(tefFileEl.files[0]);
+          const tefParsed = parseCsvText(tefText);
+          if (!tefParsed.columns.includes("Congener") || !tefParsed.columns.includes("TEF")) {
+            return showError("自訂 TEF 檔案必須包含 Congener 與 TEF 兩個欄位。");
+          }
+          tefMap.clear();
+          for (const r of tefParsed.records) {
+            const c = (r["Congener"] || "").trim();
+            const v = parseNum(r["TEF"]);
+            if (!c || v === null || v < 0) return showError(`自訂 TEF 檔中「${c || "空白"}」的 TEF 數值無效。`);
+            tefMap.set(c, v);
+          }
+          tefSource = `自訂檔案（${tefFileEl.files[0].name}）`;
+        }
+
+        const text = await readFileAsTextAuto(fileEl.files[0]);
+        const parsed = parseCsvText(text);
+        const req = ["Sample", "Congener", "Conc (pg/g)", "DL (pg/g)"];
+        const missing = req.filter(c => !parsed.columns.includes(c));
+        if (missing.length) return showError(`找不到必要欄位：${missing.join(", ")}`);
+        if (!parsed.records.length) return showError("上傳的檔案沒有任何資料列。");
+
+        computeAndRender(parsed.columns, parsed.records, fileEl.files[0].name, tefMap, tefSource, recMin, recMax);
+      } catch (e) {
+        showError("讀取檔案失敗：" + e.message);
+      }
+    }
+
+    function runSampleData() {
+      clearError();
+      const sampleCsv = [
+        "Sample,Congener,Conc (pg/g),DL (pg/g),13C Recovery (%)",
+        'S01,"2,3,7,8-TeCDD",ND,0.16,88.5',
+        'S01,"1,2,3,7,8-PeCDD",ND,0.071,76.5',
+        'S01,"1,2,3,4,7,8-HxCDD",ND,0.198,70.2',
+        'S01,"1,2,3,6,7,8-HxCDD",0.981,0.077,64.9',
+        'S01,"1,2,3,7,8,9-HxCDD",0.644,0.149,62.4',
+        'S01,"1,2,3,4,6,7,8-HpCDD",6.285,0.171,82.5',
+        "S01,OCDD,98.384,0.166,67.1",
+        'S01,"2,3,7,8-TeCDF",1.359,0.098,98.8',
+        'S01,"1,2,3,7,8-PeCDF",0.984,0.112,91.5',
+        'S01,"2,3,4,7,8-PeCDF",0.848,0.151,59.8',
+        'S01,"1,2,3,4,7,8-HxCDF",2.049,0.197,79.8',
+        'S01,"1,2,3,6,7,8-HxCDF",1.765,0.183,71.6',
+        'S01,"2,3,4,6,7,8-HxCDF",1.375,0.193,77.7',
+        'S01,"1,2,3,7,8,9-HxCDF",0.19,0.173,60.8',
+        'S01,"1,2,3,4,6,7,8-HpCDF",9.584,0.137,59.2',
+        'S01,"1,2,3,4,7,8,9-HpCDF",0.621,0.18,73',
+        "S01,OCDF,22.915,0.077,72.7",
+        'S04,"2,3,7,8-TeCDD",0.441,0.066,82.5',
+        'S04,"2,3,4,7,8-PeCDF",2.353,0.174,32.4',
+        "S04,OCDD,105.612,0.137,92.6"
+      ].join("\n");
+      const parsed = parseCsvText(sampleCsv);
+      computeAndRender(parsed.columns, parsed.records, "範例數據 (dioxin_congeners)", new Map(WHO_2005_TEF), "內建 WHO 2005 TEF", 40, 130);
+    }
+
+    function computeAndRender(columns, records, filename, tefMap, tefSource, recMin, recMax) {
+      const hasRec = columns.includes("13C Recovery (%)");
+      const order = [];
+      const buckets = new Map();
+
+      for (const r of records) {
+        const sample = (r["Sample"] || "").trim() || "（未填 Sample）";
+        const congener = (r["Congener"] || "").trim();
+        const concStr = (r["Conc (pg/g)"] || "").trim();
+        const dlStr = (r["DL (pg/g)"] || "").trim();
+        const recStr = hasRec ? (r["13C Recovery (%)"] || "").trim() : "";
+
+        if (!buckets.has(sample)) { order.push(sample); buckets.set(sample, []); }
+        const notes = [];
+        const tefVal = tefMap.has(congener) ? tefMap.get(congener) : null;
+        if (tefVal === null) notes.push("查無對應 TEF");
+
+        const isNd = concStr.toLowerCase() === "nd";
+        const concVal = isNd ? null : parseNum(concStr);
+        if (!isNd && (concVal === null || concVal < 0)) notes.push(`濃度格式錯誤：${concStr || "空白"}`);
+
+        const dlVal = parseNum(dlStr);
+        if (isNd && (dlVal === null || dlVal < 0)) notes.push("ND 缺少有效 DL");
+
+        let recAbn = false;
+        if (hasRec) {
+          const recVal = parseNum(recStr);
+          if (recVal === null) notes.push("回收率格式錯誤或未提供");
+          else if (recVal < recMin || recVal > recMax) {
+            recAbn = true;
+            notes.push(`回收率異常（超出 ${recMin}%～${recMax}%）`);
+          }
+        }
+
+        let lb = null, mb = null, ub = null;
+        if (tefVal !== null) {
+          if (isNd) {
+            lb = 0;
+            if (dlVal !== null && dlVal >= 0) { mb = 0.5 * dlVal * tefVal; ub = dlVal * tefVal; }
+          } else if (concVal !== null) {
+            lb = mb = ub = concVal * tefVal;
+          }
+        }
+
+        buckets.get(sample).push({
+          sample, congener, concStr, dlStr, tefVal, isNd, recStr, recAbn, lb, mb, ub,
+          note: notes.length ? notes.join("；") : "正常",
+          hasErr: notes.some(n => !n.startsWith("回收率異常"))
+        });
+      }
+
+      const summaryRows = [];
+      const detailRows = [];
+      let totalRecErr = 0;
+      let abnormalSamples = 0;
+
+      for (const sample of order) {
+        const items = buckets.get(sample);
+        const ndCnt = items.filter(x => x.isNd).length;
+        const recCnt = items.filter(x => x.recAbn).length;
+        const validCnt = items.filter(x => x.lb !== null).length;
+        const dataErrCnt = items.filter(x => x.hasErr).length;
+        totalRecErr += recCnt;
+
+        const sumLb = items.reduce((a, x) => a + (x.lb ?? 0), 0);
+        const sumMb = items.reduce((a, x) => a + (x.mb ?? 0), 0);
+        const sumUb = items.reduce((a, x) => a + (x.ub ?? 0), 0);
+
+        const flags = [];
+        if (dataErrCnt > 0) flags.push(`${dataErrCnt} 項資料異常`);
+        if (recCnt > 0) flags.push(`${recCnt} 項回收率異常`);
+        const qcStatus = flags.length ? flags.join("；") : "正常";
+        if (qcStatus !== "正常") abnormalSamples++;
+
+        summaryRows.push({
+          "Sample": sample,
+          "有效項數 / 總項數": `${validCnt} / ${items.length}`,
+          "ND 項數": String(ndCnt),
+          "Total TEQ (ND=0)": fmt4(sumLb),
+          "Total TEQ (ND=1/2 DL)": fmt4(sumMb),
+          "Total TEQ (ND=DL)": fmt4(sumUb),
+          "單位": "pg TEQ/g",
+          "回收率異常數": String(recCnt),
+          "品管狀態": qcStatus
+        });
+
+        for (const it of items) {
+          detailRows.push({
+            "Sample": it.sample,
+            "Congener": it.congener,
+            "Conc (pg/g)": it.concStr,
+            "DL (pg/g)": it.dlStr,
+            "TEF": it.tefVal !== null ? String(it.tefVal) : "",
+            "TEQ (ND=0)": fmt4(it.lb),
+            "佔比 % (ND=0)": fmtPct(it.lb, sumLb),
+            "TEQ (ND=1/2 DL)": fmt4(it.mb),
+            "佔比 % (ND=1/2 DL)": fmtPct(it.mb, sumMb),
+            "TEQ (ND=DL)": fmt4(it.ub),
+            "佔比 % (ND=DL)": fmtPct(it.ub, sumUb),
+            "13C Recovery (%)": it.recStr,
+            "狀態／備註": it.note
+          });
+        }
+      }
+
+      lastSummary = summaryRows;
+      lastDetail = detailRows;
+      lastName = filename.replace(/\.[^.]+$/, "");
+
+      document.getElementById("resultTitle").textContent = `計算結果：${filename}`;
+      document.getElementById("resultSub").textContent = `共 ${order.length} 個樣品、${detailRows.length} 筆同源物紀錄（${tefSource}）；回收率異常 ${totalRecErr} 筆。`;
+      document.getElementById("qcAlert").innerHTML = abnormalSamples > 0
+        ? `<div class="alert alert-error">注意：共有 <strong>${abnormalSamples}</strong> 個樣品出現資料或 13C 回收率異常，請覆核下方標示列。</div>`
+        : `<div class="alert alert-success">全部 <strong>${order.length}</strong> 個樣品皆已正常完成計算，13C 回收率均在合格範圍內。</div>`;
+
+      document.getElementById("sumHead").innerHTML = SUMMARY_COLS.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+      document.getElementById("sumBody").innerHTML = summaryRows.map(r => {
+        const isErr = r["品管狀態"] !== "正常";
+        return `<tr style="${isErr ? "background:#fef2f2;" : ""}">${SUMMARY_COLS.map(c => {
+          if (c.startsWith("Total TEQ")) return `<td><strong>${escapeHtml(r[c])}</strong></td>`;
+          if (c === "品管狀態") return `<td><span class="badge ${isErr ? "badge-red" : "badge-green"}">${escapeHtml(r[c])}</span></td>`;
+          return `<td>${escapeHtml(r[c])}</td>`;
+        }).join("")}</tr>`;
+      }).join("");
+
+      const filterEl = document.getElementById("sampleFilter");
+      filterEl.innerHTML = `<option value="__ALL__">全部樣品（共 ${detailRows.length} 筆）</option>` +
+        order.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+
+      document.getElementById("detHead").innerHTML = DETAIL_COLS.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+      renderDetailFilter();
+      document.getElementById("resultCard").style.display = "block";
+    }
+
+    function renderDetailFilter() {
+      const sel = document.getElementById("sampleFilter").value;
+      const rows = sel === "__ALL__" ? lastDetail : lastDetail.filter(r => r["Sample"] === sel);
+      document.getElementById("detBody").innerHTML = rows.map(r => {
+        const isErr = r["狀態／備註"] !== "正常";
+        return `<tr style="${isErr ? "background:#fef2f2;" : ""}">${DETAIL_COLS.map(c => {
+          if (c === "狀態／備註") return `<td><span class="badge ${isErr ? "badge-red" : "badge-green"}">${escapeHtml(r[c])}</span></td>`;
+          return `<td>${escapeHtml(r[c])}</td>`;
+        }).join("")}</tr>`;
+      }).join("");
+    }
+
+    function exportSummaryCsv() { downloadCsv(`TEQ彙總_${lastName}.csv`, SUMMARY_COLS, lastSummary); }
+    function exportDetailCsv() { downloadCsv(`TEQ明細_${lastName}.csv`, DETAIL_COLS, lastDetail); }
+  </script>
+</body>
+</html>

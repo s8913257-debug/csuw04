@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QC 管制圖 — 實驗室線上工具箱</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="index.html" class="topbar-brand"><span>🧪</span><span>實驗室線上工具箱</span></a>
+    <nav class="topbar-nav">
+      <a href="index.html" class="nav-pill">🏠 首頁</a>
+      <a href="teq.html" class="nav-pill">🧬 戴奧辛 TEQ 計算機</a>
+      <a href="qc.html" class="nav-pill active">📊 QC 管制圖</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;" class="no-print">
+      <div>
+        <h1 style="margin:0; font-size:24px;">📊 QC 管制圖</h1>
+        <p style="margin:4px 0 0; color:var(--muted); font-size:14px;">上課工具 ｜ 自動分組繪製互動式管制圖（CL / ±2SD / ±3SD），檢查超界與連續 7 點同側趨勢異常</p>
+      </div>
+      <button type="button" class="btn btn-secondary" onclick="runSampleQc()">⚡ 載入範例數據畫圖</button>
+    </div>
+
+    <div id="errorBox" class="alert alert-error" style="display:none;"></div>
+
+    <div class="card no-print">
+      <h2 class="card-title">使用說明與上傳檔案</h2>
+      <ul style="margin:0 0 14px; padding-left:20px; font-size:14px;">
+        <li>支援 <code>.csv</code> 檔案（自動相容 UTF-8 與 Big5 編碼）。</li>
+        <li>必要欄位：<code>Date</code>、<code>QC Sample</code>、<code>Element</code>、<code>Recovery (%)</code>。</li>
+        <li>自動判定：<strong>超過 ±3SD（失控）</strong>、<strong>超過 ±2SD（警告）</strong>、<strong>連續 7 點落在中心線同一側（趨勢異常）</strong>。</li>
+      </ul>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="qcFile">上傳品管數據檔（.csv）</label>
+          <input type="file" id="qcFile" accept=".csv" />
+        </div>
+        <div class="form-group">
+          <label for="limitMode">管制界線模式</label>
+          <select id="limitMode" onchange="toggleCustom()">
+            <option value="auto">由上傳資料自動計算 (Mean ± 2SD / 3SD)</option>
+            <option value="custom">手動自訂固定界線 (輸入 CL 與 SD)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row" id="customRow" style="display:none;">
+        <div class="form-group" style="max-width:240px;">
+          <label for="customCl">自訂中心線 CL (%)</label>
+          <input type="number" step="0.01" id="customCl" value="100" />
+        </div>
+        <div class="form-group" style="max-width:240px;">
+          <label for="customSd">自訂標準差 SD (%)</label>
+          <input type="number" step="0.01" min="0.01" id="customSd" value="5" />
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end;">
+        <button type="button" class="btn btn-primary" onclick="handleRunQc()">產生 QC 管制圖</button>
+      </div>
+    </div>
+
+    <div id="resultCard" class="card" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;" class="no-print">
+        <div>
+          <h2 class="card-title" id="resTitle" style="margin-bottom:4px;">品管分析結果</h2>
+          <p id="resSub" style="margin:0; font-size:14px; color:var(--muted);"></p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="downloadDetailCsv()">下載明細 CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="downloadChartPng()">下載圖表 PNG</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">列印 / 另存 PDF</button>
+        </div>
+      </div>
+
+      <div id="qcAlert"></div>
+
+      <div id="groupBar" style="display:none; margin:12px 0 16px; align-items:center; gap:10px;" class="no-print">
+        <label for="groupSelect" style="margin:0;">切換分組管制圖：</label>
+        <select id="groupSelect" onchange="switchGroup(this.value)" style="width:auto;"></select>
+      </div>
+
+      <div id="statsGrid" class="stats-grid"></div>
+      <div id="chartErr" class="alert alert-error" style="display:none;"></div>
+
+      <div id="chartWrap" style="position:relative; border:1px solid var(--border); border-radius:8px; padding:12px; background:#fff; margin-bottom:20px;">
+        <canvas id="qcCanvas" width="960" height="420" style="width:100%; height:auto; display:block;"></canvas>
+        <div id="qcTooltip" style="display:none; position:absolute; pointer-events:none; background:rgba(15,23,42,0.92); color:#fff; padding:8px 10px; border-radius:6px; font-size:12px; line-height:1.5; white-space:nowrap; z-index:10;"></div>
+      </div>
+
+      <h3 id="detailTitle" style="margin:10px 0; font-size:16px;">品管數據明細表</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>QC Sample</th><th>Element</th><th>Recovery (%)</th><th>Z-score</th><th>品管判定</th><th>嚴重等級</th></tr></thead>
+          <tbody id="detailBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="common.js"></script>
+  <script>
+    const DETAIL_COLS = ["Date", "QC Sample", "Element", "Recovery (%)", "Z-score", "品管判定", "嚴重等級"];
+    let qcGroups = [];
+    let allDetailRows = [];
+    let currentIdx = 0;
+    let plottedPts = [];
+    let lastBaseName = "qc_result";
+
+    function toggleCustom() {
+      document.getElementById("customRow").style.display = document.getElementById("limitMode").value === "custom" ? "flex" : "none";
+    }
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      box.textContent = msg;
+      box.style.display = "block";
+      document.getElementById("resultCard").style.display = "none";
+    }
+
+    function parseDateVal(s) {
+      const t = (s || "").trim();
+      if (!t) return null;
+      const m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+      if (!m) return null;
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      return Number.isNaN(d.getTime()) ? null : d.getTime();
+    }
+
+    function parseNum(s) {
+      if (s === undefined || s === null || String(s).trim() === "") return null;
+      const n = Number(String(s).trim());
+      return Number.isFinite(n) ? n : null;
+    }
+
+    async function handleRunQc() {
+      document.getElementById("errorBox").style.display = "none";
+      const fileEl = document.getElementById("qcFile");
+      if (!fileEl.files.length) return showError("請先選擇要上傳的品管數據 CSV 檔。");
+
+      try {
+        const mode = document.getElementById("limitMode").value;
+        let cCl = null, cSd = null;
+        if (mode === "custom") {
+          cCl = parseNum(document.getElementById("customCl").value);
+          cSd = parseNum(document.getElementById("customSd").value);
+          if (cCl === null || cSd === null || cSd <= 0) {
+            return showError("手動自訂界線有誤：CL 須為有效數字，且 SD 須大於 0。");
+          }
+        }
+        const text = await readFileAsTextAuto(fileEl.files[0]);
+        const parsed = parseCsvText(text);
+        const req = ["Date", "QC Sample", "Element", "Recovery (%)"];
+        const missing = req.filter(c => !parsed.columns.includes(c));
+        if (missing.length) return showError(`找不到必要欄位：${missing.join(", ")}`);
+        if (!parsed.records.length) return showError("上傳的檔案沒有任何資料列。");
+
+        analyzeAndRender(parsed.records, fileEl.files[0].name, mode, cCl, cSd);
+      } catch (e) {
+        showError("讀取檔案失敗：" + e.message);
+      }
+    }
+
+    function runSampleQc() {
+      document.getElementById("errorBox").style.display = "none";
+      const sampleCsv = [
+        "Date,QC Sample,Element,Recovery (%)",
+        "2026-08-01,LCS,Pb,99.7", "2026-08-02,LCS,Pb,100", "2026-08-03,LCS,Pb,101.6",
+        "2026-08-04,LCS,Pb,97", "2026-08-05,LCS,Pb,100.3", "2026-08-06,LCS,Pb,98.4",
+        "2026-08-07,LCS,Pb,100", "2026-08-08,LCS,Pb,100.3", "2026-08-09,LCS,Pb,102.2",
+        "2026-08-10,LCS,Pb,97", "2026-08-11,LCS,Pb,101.6", "2026-08-12,LCS,Pb,102.1",
+        "2026-08-13,LCS,Pb,98.2", "2026-08-14,LCS,Pb,96.1", "2026-08-15,LCS,Pb,97.9",
+        "2026-08-16,LCS,Pb,99.5", "2026-08-17,LCS,Pb,102.3", "2026-08-18,LCS,Pb,103",
+        "2026-08-19,LCS,Pb,95.2", "2026-08-20,LCS,Pb,96.3", "2026-08-21,LCS,Pb,104.7",
+        "2026-08-22,LCS,Pb,99.5", "2026-08-23,LCS,Pb,98.4", "2026-08-24,LCS,Pb,104.6",
+        "2026-08-25,LCS,Pb,101.1", "2026-08-26,LCS,Pb,101.3", "2026-08-27,LCS,Pb,98.9",
+        "2026-08-28,LCS,Pb,109.4", "2026-08-29,LCS,Pb,94", "2026-08-30,LCS,Pb,104.7",
+        "2026-08-31,LCS,Pb,100.6", "2026-09-01,LCS,Pb,100.6", "2026-09-02,LCS,Pb,103.8",
+        "2026-09-03,LCS,Pb,105.9", "2026-09-04,LCS,Pb,105.9", "2026-09-05,LCS,Pb,100.9",
+        "2026-09-06,LCS,Pb,99.5", "2026-09-07,LCS,Pb,90.5", "2026-09-08,LCS,Pb,94.3",
+        "2026-09-09,LCS,Pb,101"
+      ].join("\n");
+      const parsed = parseCsvText(sampleCsv);
+      analyzeAndRender(parsed.records, "範例數據 (lcs_pb_recovery)", "auto", null, null);
+    }
+
+    function analyzeAndRender(records, filename, mode, cCl, cSd) {
+      const order = [];
+      const buckets = new Map();
+
+      records.forEach((r, idx) => {
+        const dateStr = (r["Date"] || "").trim();
+        const qc = (r["QC Sample"] || "").trim() || "（未填 QC Sample）";
+        const el = (r["Element"] || "").trim() || "（未填 Element）";
+        const recStr = (r["Recovery (%)"] || "").trim();
+        const key = `${qc}__${el}`;
+        if (!buckets.has(key)) { order.push([key, qc, el]); buckets.set(key, []); }
+        const ts = parseDateVal(dateStr);
+        const val = parseNum(recStr);
+        let err = "";
+        if (ts === null) err = "日期格式錯誤";
+        else if (val === null) err = "回收率格式錯誤";
+        buckets.get(key).push({ idx, dateStr, ts, qc, el, recStr, val, err });
+      });
+
+      qcGroups = [];
+      allDetailRows = [];
+      let totalOut = 0, totalWarn = 0, totalTrend = 0;
+
+      for (const [key, qc, el] of order) {
+        const items = buckets.get(key);
+        const label = `${qc} - ${el}`;
+        const valid = items.filter(x => !x.err).sort((a, b) => a.ts - b.ts || a.idx - b.idx);
+        const invalid = items.filter(x => x.err);
+
+        let canChart = true, chartError = "", cl = 0, sd = 0, limitSource = "";
+        if (mode === "custom") {
+          cl = cCl; sd = cSd; limitSource = "手動自訂";
+        } else {
+          if (valid.length < 2) {
+            canChart = false;
+            chartError = "有效數據不足 2 筆，無法計算標準差與管制界線。";
+            limitSource = "自動計算（數據不足）";
+          } else {
+            cl = valid.reduce((a, b) => a + b.val, 0) / valid.length;
+            const variance = valid.reduce((a, b) => a + (b.val - cl) ** 2, 0) / (valid.length - 1);
+            sd = Math.sqrt(variance);
+            if (sd === 0) { canChart = false; chartError = "所有有效數據數值完全相同（標準差為 0），無法繪製管制界線。"; }
+            limitSource = "自動計算 (Mean ± 2SD/3SD)";
+          }
+        }
+
+        const uwl = cl + 2 * sd, lwl = cl - 2 * sd, ucl = cl + 3 * sd, lcl = cl - 3 * sd;
+        const trendSet = new Set();
+        if (canChart && valid.length >= 7) {
+          let start = 0, curSide = 0;
+          valid.forEach((it, i) => {
+            const side = it.val > cl ? 1 : (it.val < cl ? -1 : 0);
+            if (side !== 0 && side === curSide) {
+              if (i - start + 1 >= 7) { for (let k = start; k <= i; k++) trendSet.add(k); }
+            } else { curSide = side; start = i; }
+          });
+        }
+
+        let outCnt = 0, warnCnt = 0, trendCnt = 0;
+        const detRows = [], pts = [];
+
+        valid.forEach((it, i) => {
+          const flags = [];
+          let sev = "normal", zStr = "";
+          if (canChart) {
+            zStr = ((it.val - cl) / sd).toFixed(2);
+            if (it.val > ucl || it.val < lcl) { flags.push("失控（超過 ±3SD）"); sev = "out"; outCnt++; }
+            else if (it.val > uwl || it.val < lwl) { flags.push("警告（超過 ±2SD）"); sev = "warn"; warnCnt++; }
+            if (trendSet.has(i)) {
+              flags.push("趨勢異常（連續7點同側）");
+              if (sev === "normal") sev = "trend";
+              trendCnt++;
+            }
+          } else { flags.push("無法判定"); }
+
+          const sevLabel = { normal: "正常", warn: "警告", out: "失控", trend: "趨勢異常" }[sev] || "異常";
+          const statusText = flags.length ? flags.join("；") : "正常";
+          const rowObj = { "Date": it.dateStr, "QC Sample": it.qc, "Element": it.el, "Recovery (%)": it.recStr, "Z-score": zStr, "品管判定": statusText, "嚴重等級": sevLabel };
+          detRows.push(rowObj);
+          allDetailRows.push(rowObj);
+          if (canChart) pts.push({ date: it.dateStr, value: it.val, z: zStr, status: statusText, severity: sev, isTrend: trendSet.has(i) });
+        });
+
+        for (const it of invalid) {
+          const rowObj = { "Date": it.dateStr, "QC Sample": it.qc, "Element": it.el, "Recovery (%)": it.recStr, "Z-score": "", "品管判定": it.err, "嚴重等級": "格式異常" };
+          detRows.push(rowObj);
+          allDetailRows.push(rowObj);
+        }
+
+        totalOut += outCnt; totalWarn += warnCnt; totalTrend += trendCnt;
+        qcGroups.push({
+          label, nValid: valid.length, nTotal: items.length, canChart, chartError, limitSource,
+          cl, sd, uwl, lwl, ucl, lcl, outCnt, warnCnt, trendCnt, pts, detRows
+        });
+      }
+
+      lastBaseName = filename.replace(/\.[^.]+$/, "");
+      document.getElementById("resTitle").textContent = `品管分析結果：${filename}`;
+      document.getElementById("resSub").textContent = `共 ${qcGroups.length} 組、${allDetailRows.length} 筆資料；失控 ${totalOut} 筆、警告 ${totalWarn} 筆、趨勢異常 ${totalTrend} 筆。`;
+      document.getElementById("qcAlert").innerHTML = (totalOut + totalWarn + totalTrend > 0)
+        ? `<div class="alert alert-error">注意：偵測到品管異常（失控 <strong>${totalOut}</strong> 筆、警告 <strong>${totalWarn}</strong> 筆、趨勢異常 <strong>${totalTrend}</strong> 筆），請覆核下方管制圖與標示列。</div>`
+        : `<div class="alert alert-success">全部品管數據均落在正常管制範圍內，無超界或連續 7 點同側趨勢異常。</div>`;
+
+      const bar = document.getElementById("groupBar");
+      const sel = document.getElementById("groupSelect");
+      if (qcGroups.length > 1) {
+        sel.innerHTML = qcGroups.map((g, i) => `<option value="${i}">${escapeHtml(g.label)}（${g.nValid} 筆）</option>`).join("");
+        bar.style.display = "flex";
+      } else {
+        bar.style.display = "none";
+      }
+
+      currentIdx = 0;
+      document.getElementById("resultCard").style.display = "block";
+      renderGroup();
+    }
+
+    function switchGroup(i) { currentIdx = Number(i) || 0; renderGroup(); }
+
+    function renderGroup() {
+      const g = qcGroups[currentIdx];
+      if (!g) return;
+      document.getElementById("detailTitle").textContent = `品管數據明細表：${g.label}`;
+      const statsEl = document.getElementById("statsGrid");
+      const errEl = document.getElementById("chartErr");
+      const wrapEl = document.getElementById("chartWrap");
+
+      if (!g.canChart) {
+        statsEl.innerHTML = "";
+        errEl.textContent = g.chartError;
+        errEl.style.display = "block";
+        wrapEl.style.display = "none";
+      } else {
+        errEl.style.display = "none";
+        wrapEl.style.display = "block";
+        statsEl.innerHTML = `
+          <div class="stat-box"><div style="font-size:12px;color:var(--muted);">分組 / 界線來源</div><div style="font-weight:700;">${escapeHtml(g.label)}</div><div style="font-size:12px;color:var(--muted);">${escapeHtml(g.limitSource)}</div></div>
+          <div class="stat-box"><div style="font-size:12px;color:var(--muted);">中心線 CL / 標準差 SD</div><div style="font-weight:700;">${g.cl.toFixed(2)}% ± ${g.sd.toFixed(2)}%</div><div style="font-size:12px;color:var(--muted);">有效 ${g.nValid} / 共 ${g.nTotal} 筆</div></div>
+          <div class="stat-box" style="background:#fffbeb;border-color:#fde68a;"><div style="font-size:12px;color:#92400e;">警告界線 (±2SD)</div><div style="font-weight:700;color:#b45309;">${g.lwl.toFixed(2)}% ～ ${g.uwl.toFixed(2)}%</div><div style="font-size:12px;color:#92400e;">警告：${g.warnCnt} 筆</div></div>
+          <div class="stat-box" style="background:#fef2f2;border-color:#fecaca;"><div style="font-size:12px;color:#991b1b;">管制界線 (±3SD)</div><div style="font-weight:700;color:#b91c1c;">${g.lcl.toFixed(2)}% ～ ${g.ucl.toFixed(2)}%</div><div style="font-size:12px;color:#991b1b;">失控：${g.outCnt} 筆 ｜ 趨勢：${g.trendCnt} 筆</div></div>
+        `;
+        drawChart(g);
+      }
+
+      document.getElementById("detailBody").innerHTML = g.detRows.map(r => {
+        const isErr = r["嚴重等級"] !== "正常";
+        let cls = "badge-green";
+        if (r["嚴重等級"] === "失控" || r["嚴重等級"] === "格式異常") cls = "badge-red";
+        else if (r["嚴重等級"] === "警告" || r["嚴重等級"] === "趨勢異常") cls = "badge-yellow";
+        return `<tr style="${isErr ? "background:#fef2f2;" : ""}">
+          <td>${escapeHtml(r["Date"])}</td><td>${escapeHtml(r["QC Sample"])}</td><td>${escapeHtml(r["Element"])}</td>
+          <td><strong>${escapeHtml(r["Recovery (%)"])}</strong></td><td>${escapeHtml(r["Z-score"])}</td>
+          <td>${escapeHtml(r["品管判定"])}</td><td><span class="badge ${cls}">${escapeHtml(r["嚴重等級"])}</span></td>
+        </tr>`;
+      }).join("");
+    }
+
+    function drawChart(g) {
+      const canvas = document.getElementById("qcCanvas");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, W, H);
+
+      const pad = { top: 48, right: 95, bottom: 58, left: 68 };
+      const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
+      const vals = g.pts.map(p => p.value);
+      const minV = Math.min(g.lcl, ...vals), maxV = Math.max(g.ucl, ...vals);
+      const span = (maxV - minV) || 10;
+      const yMin = minV - span * 0.12, yMax = maxV + span * 0.12;
+      const yPx = v => pad.top + plotH * (1 - (v - yMin) / (yMax - yMin));
+      const xPx = i => g.pts.length === 1 ? pad.left + plotW / 2 : pad.left + (i / (g.pts.length - 1)) * plotW;
+
+      ctx.fillStyle = "#0f172a"; ctx.font = "bold 16px sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(`QC 管制圖：${g.label} (${g.limitSource})`, pad.left, 26);
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "right";
+      ctx.fillText("● 正常   ● 警告(±2SD)   ● 失控(±3SD)   ◎ 連續7點同側", W - 16, 26);
+
+      ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+      for (let i = 0; i <= 5; i++) {
+        const v = yMin + (i / 5) * (yMax - yMin), y = yPx(v);
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + plotW, y); ctx.stroke();
+        ctx.fillStyle = "#64748b"; ctx.font = "11px sans-serif"; ctx.textAlign = "right";
+        ctx.fillText(v.toFixed(1) + "%", pad.left - 8, y + 4);
+      }
+
+      const line = (val, color, dash, lbl) => {
+        const y = yPx(val);
+        ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = dash.length ? 1.5 : 2; ctx.setLineDash(dash);
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + plotW, y); ctx.stroke(); ctx.restore();
+        ctx.fillStyle = color; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "left";
+        ctx.fillText(`${lbl} (${val.toFixed(2)})`, pad.left + plotW + 6, y + 4);
+      };
+      line(g.ucl, "#dc2626", [6, 4], "+3SD");
+      line(g.uwl, "#d97706", [4, 4], "+2SD");
+      line(g.cl, "#1d4ed8", [], "CL");
+      line(g.lwl, "#d97706", [4, 4], "-2SD");
+      line(g.lcl, "#dc2626", [6, 4], "-3SD");
+
+      ctx.strokeStyle = "#334155"; ctx.lineWidth = 1.8; ctx.beginPath();
+      g.pts.forEach((p, i) => { const x = xPx(i), y = yPx(p.value); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+      ctx.stroke();
+
+      plottedPts = [];
+      const step = Math.max(1, Math.ceil(g.pts.length / 10));
+      g.pts.forEach((p, i) => {
+        const x = xPx(i), y = yPx(p.value);
+        plottedPts.push({ x, y, p });
+        if (p.isTrend) { ctx.strokeStyle = "#7c3aed"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 7.5, 0, Math.PI * 2); ctx.stroke(); }
+        let fill = "#2563eb", r = 4;
+        if (p.severity === "out") { fill = "#dc2626"; r = 5.5; }
+        else if (p.severity === "warn") { fill = "#d97706"; r = 5; }
+        else if (p.severity === "trend") { fill = "#7c3aed"; r = 4.5; }
+        ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        if (i % step === 0 || i === g.pts.length - 1) {
+          ctx.fillStyle = "#475569"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+          ctx.fillText(p.date, x, pad.top + plotH + 20);
+        }
+      });
+    }
+
+    const cv = document.getElementById("qcCanvas"), tt = document.getElementById("qcTooltip");
+    cv.addEventListener("mousemove", e => {
+      const rect = cv.getBoundingClientRect(), sx = cv.width / rect.width, sy = cv.height / rect.height;
+      const mx = (e.clientX - rect.left) * sx, my = (e.clientY - rect.top) * sy;
+      let hit = null, best = 18;
+      for (const pt of plottedPts) { const d = Math.hypot(pt.x - mx, pt.y - my); if (d < best) { best = d; hit = pt; } }
+      if (hit) {
+        tt.innerHTML = `<strong>${escapeHtml(hit.p.date)}</strong><br/>Recovery: ${hit.p.value}% (Z = ${hit.p.z})<br/>判定：${escapeHtml(hit.p.status)}`;
+        tt.style.left = `${(hit.x / sx) + 12}px`; tt.style.top = `${Math.max(8, (hit.y / sy) - 24)}px`; tt.style.display = "block";
+      } else tt.style.display = "none";
+    });
+    cv.addEventListener("mouseleave", () => { tt.style.display = "none"; });
+
+    function downloadDetailCsv() { downloadCsv(`QC明細_${lastBaseName}.csv`, DETAIL_COLS, allDetailRows); }
+    function downloadChartPng() {
+      const g = qcGroups[currentIdx];
+      if (!g || !g.canChart) return;
+      const a = document.createElement("a");
+      a.download = `QC管制圖_${g.label.replace(/\s+/g, "_")}.png`;
+      a.href = document.getElementById("qcCanvas").toDataURL("image/png");
+      a.click();
+    }
+  </script>
+</body>
+</html>

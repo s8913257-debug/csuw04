@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>實驗室線上工具箱（GitHub Pages 靜態版）</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="index.html" class="topbar-brand">
+      <span>🧪</span>
+      <span>實驗室線上工具箱</span>
+    </a>
+    <nav class="topbar-nav">
+      <a href="index.html" class="nav-pill active">🏠 首頁</a>
+      <a href="teq.html" class="nav-pill">🧬 戴奧辛 TEQ 計算機</a>
+      <a href="qc.html" class="nav-pill">📊 QC 管制圖</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <h1>🧪 實驗室線上工具箱（GitHub Pages 版）</h1>
+      <p>所有計算與圖表繪製皆在你的瀏覽器本地端即時完成，資料不會上傳至外部伺服器，安全又快速。</p>
+    </div>
+
+    <div class="tool-grid">
+      <a href="teq.html" class="tool-card">
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <span style="font-size:28px;">🧬</span>
+            <span class="badge badge-blue">上課工具</span>
+          </div>
+          <h2 style="margin:0 0 8px; font-size:19px;">戴奧辛 TEQ 計算機</h2>
+          <p style="margin:0 0 16px; color:var(--muted); font-size:14px;">
+            內建 WHO 2005 TEF（支援自訂覆蓋），一次算出 ND=0、1/2 DL、DL 三種總毒性當量、同源物貢獻佔比，並檢核 13C 回收率。
+          </p>
+        </div>
+        <div style="font-weight:700; color:var(--primary); font-size:14px;">立即開啟使用 →</div>
+      </a>
+
+      <a href="qc.html" class="tool-card">
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <span style="font-size:28px;">📊</span>
+            <span class="badge badge-blue">上課工具</span>
+          </div>
+          <h2 style="margin:0 0 8px; font-size:19px;">QC 管制圖</h2>
+          <p style="margin:0 0 16px; color:var(--muted); font-size:14px;">
+            自動依品管樣品與元素分組繪製互動式管制圖（CL / ±2SD / ±3SD），檢查超界與連續 7 點同側趨勢異常，支援下載圖表 PNG。
+          </p>
+        </div>
+        <div style="font-weight:700; color:var(--primary); font-size:14px;">立即開啟使用 →</div>
+      </a>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title">💡 線上靜態版說明</h3>
+      <ul style="margin:0; padding-left:20px; font-size:14px; color:var(--muted);">
+        <li>本網頁部署於 GitHub Pages，免安裝任何軟體、無需登入即可直接上傳 <code>.csv</code> 檔案進行計算。</li>
+        <li>兩個工具內皆附有「<strong>載入範例數據</strong>」按鈕，點一下即可立刻體驗完整計算結果與圖表。</li>
+        <li>若需要帳號權限管理、<code>.xlsx / .xls</code> 檔案讀取或實驗室共用歷史資料庫，請使用本機或雲端 Python 完整版（<code>s8913257-debug/csuw04</code>）。</li>
+      </ul>
+    </div>
+  </main>
+</body>
+</html>
