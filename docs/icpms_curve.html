@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ICP-MS 檢量線計算機 — 實驗室線上工具箱</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="index.html" class="topbar-brand"><span>🧪</span><span>實驗室線上工具箱</span></a>
+    <nav class="topbar-nav">
+      <a href="index.html" class="nav-pill">🏠 首頁</a>
+      <a href="units.html" class="nav-pill">⚖️ 單位換算</a>
+      <a href="icpms_curve.html" class="nav-pill active">📈 檢量線</a>
+      <a href="merge.html" class="nav-pill">📑 多批次彙整</a>
+      <a href="teq.html" class="nav-pill">🧬 戴奧辛 TEQ</a>
+      <a href="qc.html" class="nav-pill">📊 QC 管制圖</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;" class="no-print">
+      <div>
+        <h1 style="margin:0; font-size:24px;">📈 ICP-MS 檢量線計算機</h1>
+        <p style="margin:4px 0 0; color:var(--muted); font-size:14px;">上課工具 ｜ 支援不加權、1/x、1/x² 線性迴歸，計算 R²、%RE、繪製檢量線並反算未知樣品濃度</p>
+      </div>
+      <button type="button" class="btn btn-secondary" onclick="loadSample()">⚡ 載入範例數據</button>
+    </div>
+
+    <div id="errorBox" class="alert alert-error" style="display:none;"></div>
+
+    <div class="card no-print">
+      <h2 class="card-title">1. 基本設定</h2>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="batchName">分析元素 / 批號名稱</label>
+          <input type="text" id="batchName" placeholder="例如：Pb-208 批號 1120" />
+        </div>
+        <div class="form-group" style="max-width:140px;">
+          <label for="unit">濃度單位</label>
+          <input type="text" id="unit" value="µg/L" />
+        </div>
+        <div class="form-group">
+          <label for="weighting">迴歸方式</label>
+          <select id="weighting">
+            <option value="none">標準線性迴歸（不加權）</option>
+            <option value="1/x">加權線性迴歸（1/x）</option>
+            <option value="1/x2">加權線性迴歸（1/x²）</option>
+          </select>
+        </div>
+        <div class="form-group" style="max-width:150px;">
+          <label for="r2Thresh">R² 合格門檻</label>
+          <input type="number" step="0.0001" id="r2Thresh" value="0.995" />
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin:12px 0 8px;">
+        <h2 class="card-title" style="margin:0;">2. 檢量線標準品</h2>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="addStdRow()">＋ 新增標準品</button>
+      </div>
+      <div class="table-wrap" style="margin-bottom:16px;">
+        <table>
+          <thead><tr><th style="width:80px;">點位</th><th>設定濃度</th><th>儀器訊號 (CPS)</th><th style="width:80px;">操作</th></tr></thead>
+          <tbody id="stdBody"></tbody>
+        </table>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin:12px 0 8px;">
+        <h2 class="card-title" style="margin:0;">3. 未知樣品（選填）</h2>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="addUnkRow()">＋ 新增未知樣品</button>
+      </div>
+      <div class="table-wrap" style="margin-bottom:16px;">
+        <table>
+          <thead><tr><th>樣品編號</th><th>儀器訊號 (CPS)</th><th style="width:80px;">操作</th></tr></thead>
+          <tbody id="unkBody"></tbody>
+        </table>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end;">
+        <button type="button" class="btn btn-primary" onclick="calculateCurve()">計算檢量線與濃度</button>
+      </div>
+    </div>
+
+    <div id="resultCard" class="card" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;" class="no-print">
+        <div>
+          <h2 class="card-title" id="resTitle" style="margin-bottom:4px;">檢量線計算結果</h2>
+          <p id="resSub" style="margin:0; font-size:14px; color:var(--muted);"></p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="exportUnkCsv()">下載結果 CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="downloadChartPng()">下載檢量線 PNG</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">列印 / 另存 PDF</button>
+        </div>
+      </div>
+
+      <div id="r2Alert"></div>
+      <div id="statsGrid" class="stats-grid"></div>
+
+      <div style="border:1px solid var(--border); border-radius:8px; padding:12px; background:#fff; margin-bottom:20px;">
+        <canvas id="curveCanvas" width="760" height="360" style="width:100%; height:auto; display:block;"></canvas>
+      </div>
+
+      <h3 style="margin:10px 0; font-size:16px;">標準品回算與誤差 (%RE)</h3>
+      <div class="table-wrap" style="margin-bottom:20px;">
+        <table>
+          <thead><tr><th>點位</th><th>設定濃度</th><th>儀器訊號</th><th>回算濃度</th><th>相對誤差 (%RE)</th></tr></thead>
+          <tbody id="stdResBody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:10px 0; font-size:16px;">未知樣品反算濃度</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>樣品編號</th><th>儀器訊號</th><th>計算濃度</th><th>單位</th><th>狀態</th></tr></thead>
+          <tbody id="unkResBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="common.js"></script>
+  <script>
+    let lastUnkRows = [];
+    let lastBatch = "icpms_curve";
+
+    function addStdRow(conc = "", sig = "") {
+      const tbody = document.getElementById("stdBody");
+      const idx = tbody.children.length + 1;
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>Std-${idx}</td>
+        <td><input type="text" class="std-conc" value="${escapeHtml(conc)}" placeholder="例如：10" /></td>
+        <td><input type="text" class="std-sig" value="${escapeHtml(sig)}" placeholder="例如：125400" /></td>
+        <td><button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('tr').remove(); renumberStd();">刪除</button></td>
+      `;
+      tbody.appendChild(tr);
+    }
+
+    function renumberStd() {
+      [...document.getElementById("stdBody").children].forEach((tr, i) => {
+        tr.firstElementChild.textContent = `Std-${i + 1}`;
+      });
+    }
+
+    function addUnkRow(sid = "", sig = "") {
+      const tbody = document.getElementById("unkBody");
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><input type="text" class="unk-id" value="${escapeHtml(sid)}" placeholder="例如：S-01" /></td>
+        <td><input type="text" class="unk-sig" value="${escapeHtml(sig)}" placeholder="例如：64200" /></td>
+        <td><button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('tr').remove()">刪除</button></td>
+      `;
+      tbody.appendChild(tr);
+    }
+
+    function loadSample() {
+      document.getElementById("batchName").value = "Pb-208 範例批次";
+      document.getElementById("unit").value = "µg/L";
+      document.getElementById("weighting").value = "1/x";
+      document.getElementById("stdBody").innerHTML = "";
+      [[1, 12500], [5, 62100], [10, 124800], [25, 311500], [50, 624000]].forEach(([c, s]) => addStdRow(c, s));
+      document.getElementById("unkBody").innerHTML = "";
+      [["Sample-A", 38400], ["Sample-B", 187500], ["Sample-C", 452000]].forEach(([id, s]) => addUnkRow(id, s));
+      calculateCurve();
+    }
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      box.textContent = msg;
+      box.style.display = "block";
+      document.getElementById("resultCard").style.display = "none";
+    }
+
+    function calculateCurve() {
+      document.getElementById("errorBox").style.display = "none";
+      const batch = document.getElementById("batchName").value.trim() || "未命名批次";
+      const unit = document.getElementById("unit").value.trim() || "µg/L";
+      const weighting = document.getElementById("weighting").value;
+      const r2Thresh = Number(document.getElementById("r2Thresh").value) || 0.995;
+
+      const standards = [];
+      for (const tr of document.getElementById("stdBody").children) {
+        const cStr = tr.querySelector(".std-conc").value.trim();
+        const sStr = tr.querySelector(".std-sig").value.trim();
+        if (!cStr && !sStr) continue;
+        const c = Number(cStr), s = Number(sStr);
+        if (!Number.isFinite(c) || !Number.isFinite(s)) return showError("標準品濃度或訊號格式錯誤，請輸入有效數字。");
+        standards.push([c, s]);
+      }
+      if (standards.length < 2) return showError("檢量線至少需要 2 個標準品點。");
+
+      const weights = [];
+      for (const [x] of standards) {
+        if (weighting === "none") weights.push(1);
+        else if (weighting === "1/x") {
+          if (x <= 0) return showError("使用 1/x 加權迴歸時，標準品濃度不可小於或等於 0。");
+          weights.push(1 / x);
+        } else {
+          if (x <= 0) return showError("使用 1/x² 加權迴歸時，標準品濃度不可小於或等於 0。");
+          weights.push(1 / (x * x));
+        }
+      }
+
+      const sumW = weights.reduce((a, b) => a + b, 0);
+      const meanX = standards.reduce((a, [x], i) => a + weights[i] * x, 0) / sumW;
+      const meanY = standards.reduce((a, [, y], i) => a + weights[i] * y, 0) / sumW;
+      const sxx = standards.reduce((a, [x], i) => a + weights[i] * (x - meanX) ** 2, 0);
+      const sxy = standards.reduce((a, [x, y], i) => a + weights[i] * (x - meanX) * (y - meanY), 0);
+      const syy = standards.reduce((a, [, y], i) => a + weights[i] * (y - meanY) ** 2, 0);
+
+      if (sxx === 0) return showError("標準品設定濃度不可全部相同。");
+      const slope = sxy / sxx;
+      const intercept = meanY - slope * meanX;
+      if (slope === 0) return showError("迴歸斜率為 0，無法反算濃度。");
+      const r2 = syy > 0 ? (sxy * sxy) / (sxx * syy) : 1;
+
+      const stdRes = standards.map(([x, y], i) => {
+        const calcX = (y - intercept) / slope;
+        const reStr = x !== 0 ? `${(((calcX - x) / x) * 100 >= 0 ? "+" : "")}${(((calcX - x) / x) * 100).toFixed(2)}%` : "-";
+        return { pt: `Std-${i + 1}`, x, y, calcX: calcX.toFixed(4), reStr };
+      });
+
+      const unknowns = [];
+      const unkRows = [];
+      for (const tr of document.getElementById("unkBody").children) {
+        const sid = tr.querySelector(".unk-id").value.trim();
+        const sStr = tr.querySelector(".unk-sig").value.trim();
+        if (!sid && !sStr) continue;
+        const sig = Number(sStr);
+        if (!Number.isFinite(sig)) return showError(`未知樣品「${sid || "未命名"}」的訊號格式錯誤。`);
+        const conc = (sig - intercept) / slope;
+        const status = conc < 0 ? "低於空白 / 負值" : "正常";
+        unknowns.push([sid || "Sample", sig, conc]);
+        unkRows.push({ "樣品編號": sid || "Sample", "儀器訊號": String(sig), "計算濃度": conc.toFixed(4), "單位": unit, "狀態": status });
+      }
+
+      lastUnkRows = unkRows;
+      lastBatch = batch;
+
+      document.getElementById("resTitle").textContent = `檢量線結果：${batch}`;
+      document.getElementById("resSub").textContent = `迴歸方程式：y = ${slope.toFixed(4)}x ${intercept >= 0 ? "+" : "-"} ${Math.abs(intercept).toFixed(4)} ｜ R² = ${r2.toFixed(6)}`;
+      document.getElementById("r2Alert").innerHTML = r2 >= r2Thresh
+        ? `<div class="alert alert-success">R² = <strong>${r2.toFixed(6)}</strong>（達合格門檻 ${r2Thresh}）</div>`
+        : `<div class="alert alert-error">注意：R² = <strong>${r2.toFixed(6)}</strong> 低於合格門檻 ${r2Thresh}，請檢查標準品配置！</div>`;
+
+      document.getElementById("statsGrid").innerHTML = `
+        <div class="stat-box"><div style="font-size:12px;color:var(--muted);">斜率 (Slope)</div><div style="font-weight:700;font-size:16px;">${slope.toFixed(4)}</div></div>
+        <div class="stat-box"><div style="font-size:12px;color:var(--muted);">截距 (Intercept)</div><div style="font-weight:700;font-size:16px;">${intercept.toFixed(4)}</div></div>
+        <div class="stat-box"><div style="font-size:12px;color:var(--muted);">判定係數 (R²)</div><div style="font-weight:700;font-size:16px;">${r2.toFixed(6)}</div></div>
+      `;
+
+      document.getElementById("stdResBody").innerHTML = stdRes.map(r => `
+        <tr><td>${r.pt}</td><td>${r.x}</td><td>${r.y}</td><td><strong>${r.calcX}</strong></td><td>${r.reStr}</td></tr>
+      `).join("");
+
+      document.getElementById("unkResBody").innerHTML = unkRows.length
+        ? unkRows.map(r => `<tr><td>${escapeHtml(r["樣品編號"])}</td><td>${r["儀器訊號"]}</td><td><strong>${r["計算濃度"]}</strong></td><td>${escapeHtml(r["單位"])}</td><td><span class="badge ${r["狀態"] === "正常" ? "badge-green" : "badge-yellow"}">${r["狀態"]}</span></td></tr>`).join("")
+        : `<tr><td colspan="5" style="color:var(--muted);text-align:center;">未輸入未知樣品</td></tr>`;
+
+      drawCurve(standards, unknowns, slope, intercept, unit, batch);
+      document.getElementById("resultCard").style.display = "block";
+    }
+
+    function drawCurve(standards, unknowns, slope, intercept, unit, batch) {
+      const canvas = document.getElementById("curveCanvas");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+
+      const pad = { top: 42, right: 32, bottom: 48, left: 78 };
+      const plotW = W - pad.left - pad.right, plotH = H - pad.top - pad.bottom;
+
+      const allX = standards.map(p => p[0]).concat(unknowns.map(u => u[2]));
+      const allY = standards.map(p => p[1]).concat(unknowns.map(u => u[1]));
+      const minX = Math.min(0, ...allX), maxX = (Math.max(...allX) || 1) * 1.08;
+      const minY = Math.min(0, ...allY), maxY = (Math.max(...allY) || 1) * 1.08;
+      const xPx = x => pad.left + ((x - minX) / ((maxX - minX) || 1)) * plotW;
+      const yPx = y => pad.top + plotH - ((y - minY) / ((maxY - minY) || 1)) * plotH;
+
+      ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(`ICP-MS 檢量線：${batch} (${unit})`, pad.left, 24);
+      ctx.font = "12px sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "#475569";
+      ctx.fillText("● 標準品   ▲ 未知樣品", W - 20, 24);
+
+      ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const yv = minY + ((maxY - minY) * i) / 4, y = yPx(yv);
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + plotW, y); ctx.stroke();
+        ctx.fillStyle = "#64748b"; ctx.font = "11px sans-serif"; ctx.textAlign = "right";
+        ctx.fillText(yv.toPrecision(3), pad.left - 8, y + 4);
+
+        const xv = minX + ((maxX - minX) * i) / 4, x = xPx(xv);
+        ctx.fillStyle = "#64748b"; ctx.textAlign = "center";
+        ctx.fillText(xv.toPrecision(3), x, pad.top + plotH + 18);
+      }
+
+      ctx.strokeStyle = "#2563eb"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(xPx(minX), yPx(slope * minX + intercept));
+      ctx.lineTo(xPx(maxX), yPx(slope * maxX + intercept));
+      ctx.stroke();
+
+      standards.forEach(([x, y]) => {
+        ctx.fillStyle = "#1d4ed8";
+        ctx.beginPath(); ctx.arc(xPx(x), yPx(y), 5, 0, Math.PI * 2); ctx.fill();
+      });
+
+      unknowns.forEach(([sid, sig, conc]) => {
+        const cx = xPx(conc), cy = yPx(sig);
+        ctx.fillStyle = "#dc2626";
+        ctx.beginPath(); ctx.moveTo(cx, cy - 6); ctx.lineTo(cx - 5, cy + 4); ctx.lineTo(cx + 5, cy + 4); ctx.closePath(); ctx.fill();
+      });
+    }
+
+    function exportUnkCsv() {
+      downloadCsv(`檢量線結果_${lastBatch}.csv`, ["樣品編號", "儀器訊號", "計算濃度", "單位", "狀態"], lastUnkRows);
+    }
+
+    function downloadChartPng() {
+      const a = document.createElement("a");
+      a.download = `檢量線_${lastBatch}.png`;
+      a.href = document.getElementById("curveCanvas").toDataURL("image/png");
+      a.click();
+    }
+
+    // 預設先放 5 個空白標準品列和 2 個未知樣品列
+    for (let i = 0; i < 5; i++) addStdRow();
+    for (let i = 0; i < 2; i++) addUnkRow();
+  </script>
+</body>
+</html>

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>多批次結果彙整 — 實驗室線上工具箱</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="index.html" class="topbar-brand"><span>🧪</span><span>實驗室線上工具箱</span></a>
+    <nav class="topbar-nav">
+      <a href="index.html" class="nav-pill">🏠 首頁</a>
+      <a href="units.html" class="nav-pill">⚖️ 單位換算</a>
+      <a href="icpms_curve.html" class="nav-pill">📈 檢量線</a>
+      <a href="merge.html" class="nav-pill active">📑 多批次彙整</a>
+      <a href="teq.html" class="nav-pill">🧬 戴奧辛 TEQ</a>
+      <a href="qc.html" class="nav-pill">📊 QC 管制圖</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;" class="no-print">
+      <div>
+        <h1 style="margin:0; font-size:24px;">📑 多批次結果彙整</h1>
+        <p style="margin:4px 0 0; color:var(--muted); font-size:14px;">上課工具 ｜ 一次上傳多個批次農藥殘留 CSV 檔，自動對應欄位並產出彙整總表與超標清單</p>
+      </div>
+      <button type="button" class="btn btn-secondary" onclick="runSampleMerge()">⚡ 載入範例多批次試算</button>
+    </div>
+
+    <div id="errorBox" class="alert alert-error" style="display:none;"></div>
+
+    <div class="card no-print">
+      <h2 class="card-title">使用說明與上傳檔案</h2>
+      <ul style="margin:0 0 14px; padding-left:20px; font-size:14px;">
+        <li>支援一次多選多個 <code>.csv</code> 批次檔（自動相容 UTF-8 與 Big5）。</li>
+        <li>自動識別常見欄位別名：樣品（<code>Sample ID</code>／<code>樣品</code>）、基質（<code>Matrix</code>／<code>基質</code>）、農藥（<code>Analyte</code>／<code>化合物</code>／<code>農藥</code>）、濃度（<code>Calc Conc (mg/kg)</code>／<code>Conc. mg/kg</code>／<code>濃度 (mg/kg)</code>）。</li>
+        <li>預設內建 5 種農藥示範容許量，亦可視需要選填上傳自訂容許量 CSV。</li>
+      </ul>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="batchFiles">選擇多個批次檢測檔（可按 Ctrl 多選 .csv）</label>
+          <input type="file" id="batchFiles" accept=".csv" multiple />
+        </div>
+        <div class="form-group">
+          <label for="limitFile">上傳自訂容許量表（選填，.csv）</label>
+          <input type="file" id="limitFile" accept=".csv" />
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end;">
+        <button type="button" class="btn btn-primary" onclick="handleRunMerge()">開始彙整比對</button>
+      </div>
+    </div>
+
+    <div id="resultCard" class="card" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;" class="no-print">
+        <div>
+          <h2 class="card-title" style="margin-bottom:4px;">彙整結果</h2>
+          <p id="resSub" style="margin:0; font-size:14px; color:var(--muted);"></p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="exportSummaryCsv()">下載彙整總表 CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="exportExceedCsv()">下載超標清單 CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">列印 / 另存 PDF</button>
+        </div>
+      </div>
+
+      <div id="statusAlert"></div>
+
+      <h3 style="margin:14px 0 10px; font-size:16px;">1. 超標清單</h3>
+      <div class="table-wrap" style="margin-bottom:22px;">
+        <table>
+          <thead><tr id="exHead"></tr></thead>
+          <tbody id="exBody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:14px 0 10px; font-size:16px;">2. 彙整總表</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr id="sumHead"></tr></thead>
+          <tbody id="sumBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="common.js"></script>
+  <script>
+    const DEFAULT_LIMITS = {
+      "carbofuran": { name: "Carbofuran", limit: 0.02, loq: 0.01 },
+      "imidacloprid": { name: "Imidacloprid", limit: 0.5, loq: 0.01 },
+      "acetamiprid": { name: "Acetamiprid", limit: 0.2, loq: 0.01 },
+      "chlorpyrifos": { name: "Chlorpyrifos", limit: 0.05, loq: 0.01 },
+      "fipronil": { name: "Fipronil", limit: 0.005, loq: 0.01 }
+    };
+
+    const ALIASES = {
+      "樣品": ["Sample ID", "SampleID", "樣品", "樣品編號"],
+      "基質": ["Matrix", "基質"],
+      "農藥": ["Analyte", "化合物", "農藥", "農藥名稱"],
+      "濃度 (mg/kg)": ["Calc Conc (mg/kg)", "Conc. mg/kg", "濃度 (mg/kg)"]
+    };
+
+    const EX_COLS = ["批次", "樣品", "基質", "農藥", "濃度 (mg/kg)", "示範容許量"];
+    const SUM_COLS = ["批次", "樣品", "基質", "農藥", "濃度 (mg/kg)", "示範容許量", "LOQ (mg/kg)", "判定結果"];
+
+    let lastExceed = [];
+    let lastSummary = [];
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      box.textContent = msg;
+      box.style.display = "block";
+      document.getElementById("resultCard").style.display = "none";
+    }
+
+    function extractBatch(fname) {
+      const stem = fname.replace(/\.[^.]+$/, "");
+      const m = stem.match(/(?:19|20)\d{2}(\d{4})/);
+      return m ? m[1] : stem;
+    }
+
+    function resolveCols(cols, fname) {
+      const map = {};
+      for (const [target, list] of Object.entries(ALIASES)) {
+        const found = list.find(a => cols.includes(a));
+        if (!found) throw new Error(`檔案「${fname}」找不到「${target}」對應欄位（支援：${list.join(", ")}）。`);
+        map[target] = found;
+      }
+      return map;
+    }
+
+    async function handleRunMerge() {
+      document.getElementById("errorBox").style.display = "none";
+      const filesEl = document.getElementById("batchFiles");
+      if (!filesEl.files.length) return showError("請至少選擇一個批次檢測 CSV 檔案。");
+
+      try {
+        let limits = { ...DEFAULT_LIMITS };
+        const limEl = document.getElementById("limitFile");
+        if (limEl.files.length) {
+          const limParsed = parseCsvText(await readFileAsTextAuto(limEl.files[0]));
+          const aCol = ["Analyte", "農藥", "農藥名稱", "化合物"].find(a => limParsed.columns.includes(a));
+          const lCol = ["示範容許量 (mg/kg)", "示範容許量", "容許量"].find(a => limParsed.columns.includes(a));
+          const qCol = ["LOQ (mg/kg)", "LOQ"].find(a => limParsed.columns.includes(a));
+          if (!aCol || !lCol) return showError("自訂容許量表缺少「Analyte／農藥」或「示範容許量」欄位。");
+          limits = {};
+          for (const r of limParsed.records) {
+            const name = (r[aCol] || "").trim();
+            if (!name) continue;
+            const lv = Number(r[lCol]);
+            if (!Number.isFinite(lv)) return showError(`自訂容許量表「${name}」的容許量格式錯誤。`);
+            limits[name.toLowerCase()] = { name, limit: lv, loq: qCol ? r[qCol] : "" };
+          }
+        }
+
+        const batches = [];
+        for (const f of filesEl.files) {
+          const parsed = parseCsvText(await readFileAsTextAuto(f));
+          batches.push({ fname: f.name, cols: parsed.columns, records: parsed.records });
+        }
+        processMerge(batches, limits);
+      } catch (e) {
+        showError(e.message);
+      }
+    }
+
+    function runSampleMerge() {
+      document.getElementById("errorBox").style.display = "none";
+      const b1 = parseCsvText("Sample ID,Matrix,Analyte,Calc Conc (mg/kg)\nP-01,茶葉,Carbofuran,0.035\nP-02,茶葉,Imidacloprid,<LOQ\nP-03,蔬果,Acetamiprid,0.12");
+      const b2 = parseCsvText("樣品,基質,化合物,Conc. mg/kg\nP-04,穀類,Chlorpyrifos,0.08\nP-05,茶葉,Fipronil,0.002");
+      processMerge([
+        { fname: "20261101_batch1.csv", cols: b1.columns, records: b1.records },
+        { fname: "20261108_batch2.csv", cols: b2.columns, records: b2.records }
+      ], DEFAULT_LIMITS);
+    }
+
+    function processMerge(batches, limits) {
+      const sumRows = [];
+      const exRows = [];
+      const bNames = [];
+      let loqCnt = 0;
+
+      for (const b of batches) {
+        const colMap = resolveCols(b.cols, b.fname);
+        const bCode = extractBatch(b.fname);
+        bNames.push(bCode);
+
+        for (const r of b.records) {
+          const sample = (r[colMap["樣品"]] || "").trim();
+          const matrix = (r[colMap["基質"]] || "").trim();
+          const analyteRaw = (r[colMap["農藥"]] || "").trim();
+          const concRaw = (r[colMap["濃度 (mg/kg)"]] || "").trim();
+          if (!sample && !analyteRaw) continue;
+
+          const info = limits[analyteRaw.toLowerCase()];
+          const analyteStd = info ? info.name : analyteRaw;
+          const limitVal = info ? info.limit : null;
+          const limitStr = info ? String(info.limit) : "-";
+          const loqStr = info ? String(info.loq ?? "") : "-";
+
+          let status = "";
+          if (concRaw.toUpperCase() === "<LOQ" || concRaw.startsWith("<")) {
+            status = "<LOQ";
+            loqCnt++;
+          } else {
+            const num = Number(concRaw);
+            if (!Number.isFinite(num) || concRaw === "") {
+              status = "數值格式異常";
+            } else if (limitVal === null) {
+              status = "未定義容許量";
+            } else if (num > limitVal) {
+              status = "超標";
+              exRows.push({ "批次": bCode, "樣品": sample, "基質": matrix, "農藥": analyteStd, "濃度 (mg/kg)": concRaw, "示範容許量": limitStr });
+            } else {
+              status = "正常";
+            }
+          }
+
+          sumRows.push({
+            "批次": bCode, "樣品": sample, "基質": matrix, "農藥": analyteStd,
+            "濃度 (mg/kg)": concRaw, "示範容許量": limitStr, "LOQ (mg/kg)": loqStr, "判定結果": status
+          });
+        }
+      }
+
+      lastExceed = exRows;
+      lastSummary = sumRows;
+      document.getElementById("resSub").textContent = `共彙整 ${batches.length} 個批次（${bNames.join("、")}），總計 ${sumRows.length} 筆；<LOQ ${loqCnt} 筆，超標 ${exRows.length} 筆。`;
+      document.getElementById("statusAlert").innerHTML = exRows.length > 0
+        ? `<div class="alert alert-error">注意：共偵測到 <strong>${exRows.length}</strong> 筆超過示範容許量，請檢視「超標清單」。</div>`
+        : `<div class="alert alert-success">全部 ${sumRows.length} 筆檢測資料均無超標。</div>`;
+
+      document.getElementById("exHead").innerHTML = EX_COLS.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+      document.getElementById("exBody").innerHTML = exRows.length
+        ? exRows.map(r => `<tr style="background:#fef2f2;">${EX_COLS.map(c => `<td>${c === "濃度 (mg/kg)" ? `<strong>${escapeHtml(r[c])}</strong>` : escapeHtml(r[c])}</td>`).join("")}</tr>`).join("")
+        : `<tr><td colspan="6" style="color:var(--muted);text-align:center;">本次彙整無超標項目</td></tr>`;
+
+      document.getElementById("sumHead").innerHTML = SUM_COLS.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+      document.getElementById("sumBody").innerHTML = sumRows.map(r => {
+        const st = r["判定結果"];
+        const cls = st === "超標" ? "badge-red" : (st === "正常" ? "badge-green" : (st === "<LOQ" ? "badge-blue" : "badge-yellow"));
+        return `<tr style="${st === "超標" ? "background:#fef2f2;" : ""}">${SUM_COLS.map(c => {
+          if (c === "判定結果") return `<td><span class="badge ${cls}">${escapeHtml(st)}</span></td>`;
+          return `<td>${escapeHtml(r[c])}</td>`;
+        }).join("")}</tr>`;
+      }).join("");
+      document.getElementById("resultCard").style.display = "block";
+    }
+
+    function exportSummaryCsv() { downloadCsv("多批次彙整總表.csv", SUM_COLS, lastSummary); }
+    function exportExceedCsv() { downloadCsv("多批次超標清單.csv", EX_COLS, lastExceed); }
+  </script>
+</body>
+</html>

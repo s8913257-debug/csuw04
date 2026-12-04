@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>稀釋與單位換算 — 實驗室線上工具箱</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="index.html" class="topbar-brand"><span>🧪</span><span>實驗室線上工具箱</span></a>
+    <nav class="topbar-nav">
+      <a href="index.html" class="nav-pill">🏠 首頁</a>
+      <a href="units.html" class="nav-pill active">⚖️ 單位換算</a>
+      <a href="icpms_curve.html" class="nav-pill">📈 檢量線</a>
+      <a href="merge.html" class="nav-pill">📑 多批次彙整</a>
+      <a href="teq.html" class="nav-pill">🧬 戴奧辛 TEQ</a>
+      <a href="qc.html" class="nav-pill">📊 QC 管制圖</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;" class="no-print">
+      <div>
+        <h1 style="margin:0; font-size:24px;">⚖️ 稀釋與單位換算</h1>
+        <p style="margin:4px 0 0; color:var(--muted); font-size:14px;">上課工具 ｜ 依水樣（µg/L）與土壤／食品（mg/kg）自動統一單位並換算報告濃度</p>
+      </div>
+      <button type="button" class="btn btn-secondary" onclick="runSampleUnits()">⚡ 載入範例數據換算</button>
+    </div>
+
+    <div id="errorBox" class="alert alert-error" style="display:none;"></div>
+
+    <div class="card no-print">
+      <h2 class="card-title">使用說明與上傳檔案</h2>
+      <ul style="margin:0 0 14px; padding-left:20px; font-size:14px;">
+        <li>支援 <code>.csv</code> 檔案（自動相容 UTF-8 與 Big5 編碼）。</li>
+        <li>必要欄位：<code>樣品編號</code>、<code>樣品類型</code>、<code>元素</code>、<code>上機濃度</code>、<code>單位</code>、<code>稀釋倍數</code>、<code>定容體積 (mL)</code>、<code>樣品重 (g)</code>。</li>
+        <li>支援單位：<code>ug/L</code>、<code>µg/L</code>、<code>ppb</code>、<code>ng/mL</code>、<code>mg/L</code>、<code>ppm</code>（忽略大小寫）；稀釋倍數空白視為 <code>1</code>。</li>
+      </ul>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="unitsFile">上傳上機濃度表（.csv）</label>
+          <input type="file" id="unitsFile" accept=".csv" />
+        </div>
+        <div class="form-group" style="display:flex; justify-content:flex-end;">
+          <button type="button" class="btn btn-primary" onclick="handleRunUnits()">開始換算</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="resultCard" class="card" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;" class="no-print">
+        <div>
+          <h2 class="card-title" id="resTitle" style="margin-bottom:4px;">換算結果</h2>
+          <p id="resSub" style="margin:0; font-size:14px; color:var(--muted);"></p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="exportUnitsCsv()">下載結果 CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.print()">列印 / 另存 PDF</button>
+        </div>
+      </div>
+
+      <div id="statusAlert"></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr id="tblHead"></tr></thead>
+          <tbody id="tblBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="common.js"></script>
+  <script>
+    const REQ_COLS = ["樣品編號", "樣品類型", "元素", "上機濃度", "單位", "稀釋倍數", "定容體積 (mL)", "樣品重 (g)"];
+    const OUT_COLS = [...REQ_COLS, "報告濃度", "報告單位", "狀態／備註"];
+    const UNIT_MAP = {
+      "ug/l": [1, 0.001], "µg/l": [1, 0.001], "μg/l": [1, 0.001],
+      "ppb": [1, 0.001], "ng/ml": [1, 0.001],
+      "mg/l": [1000, 1], "ppm": [1000, 1]
+    };
+
+    let lastRows = [];
+    let lastName = "units_result";
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      box.textContent = msg;
+      box.style.display = "block";
+      document.getElementById("resultCard").style.display = "none";
+    }
+
+    function parseNum(s) {
+      if (s === undefined || s === null || String(s).trim() === "") return null;
+      const n = Number(String(s).trim());
+      return Number.isFinite(n) ? n : null;
+    }
+
+    async function handleRunUnits() {
+      document.getElementById("errorBox").style.display = "none";
+      const el = document.getElementById("unitsFile");
+      if (!el.files.length) return showError("請先選擇要上傳的 CSV 檔案。");
+      try {
+        const text = await readFileAsTextAuto(el.files[0]);
+        const parsed = parseCsvText(text);
+        const missing = REQ_COLS.filter(c => !parsed.columns.includes(c));
+        if (missing.length) return showError(`找不到必要欄位：${missing.join(", ")}`);
+        if (!parsed.records.length) return showError("上傳的檔案沒有任何資料列。");
+        convertAndRender(parsed.records, el.files[0].name);
+      } catch (e) {
+        showError("讀取檔案失敗：" + e.message);
+      }
+    }
+
+    function runSampleUnits() {
+      document.getElementById("errorBox").style.display = "none";
+      const csv = [
+        "樣品編號,樣品類型,元素,上機濃度,單位,稀釋倍數,定容體積 (mL),樣品重 (g)",
+        "W-101,水樣,Pb,3.42,ug/L,1,,",
+        "W-102,水樣,Cd,0.015,ppm,5,,",
+        "S-201,土壤,Pb,25.6,ug/L,10,50,0.5012",
+        "F-301,食品,As,12.4,ppb,2,25,1.02",
+        "S-202,土壤,Cr,abc,ug/L,1,50,0.5"
+      ].join("\n");
+      const parsed = parseCsvText(csv);
+      convertAndRender(parsed.records, "範例數據 (units)");
+    }
+
+    function convertAndRender(records, filename) {
+      const out = [];
+      let errCnt = 0;
+
+      for (const raw of records) {
+        const cleaned = {};
+        REQ_COLS.forEach(c => cleaned[c] = (raw[c] || "").trim());
+        const stype = cleaned["樣品類型"];
+        const rUnit = stype === "水樣" ? "µg/L" : ((stype === "土壤" || stype === "食品") ? "mg/kg" : "");
+
+        const fail = reason => {
+          errCnt++;
+          return { ...cleaned, "報告濃度": "", "報告單位": rUnit, "狀態／備註": reason };
+        };
+
+        if (!["水樣", "土壤", "食品"].includes(stype)) { out.push(fail(`不支援的樣品類型：${stype || "空白"}`)); continue; }
+        const conc = parseNum(cleaned["上機濃度"]);
+        if (conc === null) { out.push(fail(cleaned["上機濃度"] ? `上機濃度格式錯誤：${cleaned["上機濃度"]}` : "缺少上機濃度")); continue; }
+        const uKey = cleaned["單位"].toLowerCase();
+        if (!uKey || !UNIT_MAP[uKey]) { out.push(fail(cleaned["單位"] ? `不支援的單位：${cleaned["單位"]}` : "缺少單位")); continue; }
+        const [toUgL, toMgL] = UNIT_MAP[uKey];
+
+        let df = 1;
+        if (cleaned["稀釋倍數"] !== "") {
+          df = parseNum(cleaned["稀釋倍數"]);
+          if (df === null || df <= 0) { out.push(fail(`稀釋倍數格式錯誤：${cleaned["稀釋倍數"]}`)); continue; }
+        }
+
+        let res = 0;
+        if (stype === "水樣") {
+          res = conc * toUgL * df;
+        } else {
+          const vol = parseNum(cleaned["定容體積 (mL)"]);
+          const wt = parseNum(cleaned["樣品重 (g)"]);
+          if (vol === null || vol <= 0 || wt === null || wt <= 0) {
+            out.push(fail("缺少定容體積或樣品重（或數值異常）"));
+            continue;
+          }
+          res = (conc * toMgL * df * vol) / wt;
+        }
+
+        out.push({ ...cleaned, "報告濃度": res.toFixed(3), "報告單位": rUnit, "狀態／備註": "正常" });
+      }
+
+      lastRows = out;
+      lastName = filename.replace(/\.[^.]+$/, "");
+      const okCnt = out.length - errCnt;
+
+      document.getElementById("resTitle").textContent = `換算結果：${filename}`;
+      document.getElementById("resSub").textContent = `共 ${out.length} 筆：成功換算 ${okCnt} 筆，異常 ${errCnt} 筆。`;
+      document.getElementById("statusAlert").innerHTML = errCnt > 0
+        ? `<div class="alert alert-error">注意：共有 <strong>${errCnt}</strong> 筆資料無法換算，已於「狀態／備註」欄標示原因。</div>`
+        : `<div class="alert alert-success">全部 <strong>${out.length}</strong> 筆資料皆已成功完成換算。</div>`;
+
+      document.getElementById("tblHead").innerHTML = OUT_COLS.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+      document.getElementById("tblBody").innerHTML = out.map(r => {
+        const isErr = r["狀態／備註"] !== "正常";
+        return `<tr style="${isErr ? "background:#fef2f2;" : ""}">${OUT_COLS.map(c => {
+          if (c === "報告濃度" && r[c]) return `<td><strong>${escapeHtml(r[c])}</strong></td>`;
+          if (c === "狀態／備註") return `<td><span class="badge ${isErr ? "badge-red" : "badge-green"}">${escapeHtml(r[c])}</span></td>`;
+          return `<td>${escapeHtml(r[c])}</td>`;
+        }).join("")}</tr>`;
+      }).join("");
+      document.getElementById("resultCard").style.display = "block";
+    }
+
+    function exportUnitsCsv() { downloadCsv(`單位換算_${lastName}.csv`, OUT_COLS, lastRows); }
+  </script>
+</body>
+</html>
